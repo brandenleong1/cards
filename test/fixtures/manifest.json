@@ -1,0 +1,24 @@
+{
+  "git_head": "a4d6314-dirty",
+  "torch": "2.14.1+cu130",
+  "numpy": "2.5.4",
+  "torch_threads": 1,
+  "checkpoints": {
+    "a": {
+      "source": "games/gong_zhu/models/model3/gong_zhu_player_100.pt",
+      "sha256": "73e84bf75abf5e4ef18c31cea7a0e95031daa13528653a47180ad6b4af702852"
+    },
+    "b": {
+      "source": "games/gong_zhu/models/model3/gong_zhu_player_160.pt",
+      "sha256": "a4e58f30d8cc8717bc61fd16911ff73393106291a690f320b43215c720b9908f"
+    },
+    "c": {
+      "source": "games/gong_zhu/models/model3/gong_zhu_player_200.pt",
+      "sha256": "ee498f79d4a500eb72f9bcfefd8d31b56c8139ff0eed1219daa95fc777c27482"
+    },
+    "d": {
+      "source": "games/gong_zhu/models/model3/gong_zhu_player_220.pt",
+      "sha256": "4b32d83941e2bfb9698d5d0d1d33b7f782639a0bee4111028206f396c23ae780"
+    }
+  }
+}
