@@ -1,0 +1,21 @@
+
+=== 2026-10-28 10:48:04 | checkpoint=games/gong_zhu/models/model5/latest_model.pt steps=65536 batches=8 device=cuda
+recorded 8 batches x 65536 decisions in 696s
+[model5] fresh EV per batch: -0.58 -0.50 -0.78 -0.61 -0.65 -0.72 -0.84
+    last 3 batches mean: all -0.735 | SHOW +0.082 | PLAY -0.784 | fitted EV after last batch +0.881 | epochs used [8, 8, 8, 8, 8, 8, 8] | 164s
+[clip] fresh EV per batch: -0.00 +0.01 +0.01 -0.01 -0.02 -0.01 -0.03
+    last 3 batches mean: all -0.021 | SHOW +0.073 | PLAY -0.027 | fitted EV after last batch +0.254 | epochs used [8, 8, 8, 8, 8, 8, 8] | 154s
+[clip04] fresh EV per batch: -0.01 -0.01 -0.01 -0.05 -0.09 -0.05 -0.10
+    last 3 batches mean: all -0.081 | SHOW +0.075 | PLAY -0.090 | fitted EV after last batch +0.336 | epochs used [8, 8, 8, 8, 8, 8, 8] | 180s
+[e4] fresh EV per batch: -0.17 -0.21 -0.48 -0.43 -0.48 -0.38 -0.45
+    last 3 batches mean: all -0.435 | SHOW +0.077 | PLAY -0.466 | fitted EV after last batch +0.778 | epochs used [4, 4, 4, 4, 4, 4, 4] | 94s
+[e2] fresh EV per batch: +0.01 +0.00 -0.03 -0.02 -0.15 -0.04 -0.17
+    last 3 batches mean: all -0.116 | SHOW +0.085 | PLAY -0.128 | fitted EV after last batch +0.466 | epochs used [2, 2, 2, 2, 2, 2, 2] | 45s
+[e1] fresh EV per batch: +0.00 +0.01 +0.04 +0.02 +0.03 +0.03 +0.03
+    last 3 batches mean: all +0.028 | SHOW +0.083 | PLAY +0.025 | fitted EV after last batch +0.099 | epochs used [1, 1, 1, 1, 1, 1, 1] | 25s
+[wd] fresh EV per batch: -0.44 -0.48 -0.77 -0.56 -0.70 -0.52 -0.72
+    last 3 batches mean: all -0.647 | SHOW +0.076 | PLAY -0.691 | fitted EV after last batch +0.871 | epochs used [8, 8, 8, 8, 8, 8, 8] | 155s
+[early] fresh EV per batch: +0.00 -0.07 -0.46 -0.39 -0.82 -0.41 -0.80
+    last 3 batches mean: all -0.676 | SHOW +0.074 | PLAY -0.720 | fitted EV after last batch +0.839 | epochs used [2, 8, 8, 7, 8, 6, 7] | 129s
+[small] fresh EV per batch: -0.38 -0.53 -0.60 -0.61 -0.77 -0.51 -0.66
+    last 3 batches mean: all -0.643 | SHOW +0.087 | PLAY -0.688 | fitted EV after last batch +0.849 | epochs used [8, 8, 8, 8, 8, 8, 8] | 106s

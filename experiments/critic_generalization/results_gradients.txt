@@ -1,0 +1,9 @@
+
+=== 2026-10-28 16:51:46 | checkpoint=games/gong_zhu/models/model5/latest_model.pt decisions/batch=16384 batches=8 envs=64
+recorded 8 batches of distinct deals
+recorded 8 batches of deals replayed 4x
+recorded 8 batches of deals replayed 8x
+[none    ] gradient consistency (mean pairwise cosine) -0.0013 +/- 0.0152 | Var(advantage)/Var(return) 1.000 | distinct deals per batch 1152
+[critic  ] gradient consistency (mean pairwise cosine) +0.0058 +/- 0.0121 | Var(advantage)/Var(return) 0.943 | distinct deals per batch 1152
+[group4  ] gradient consistency (mean pairwise cosine) +0.0025 +/- 0.0134 | Var(advantage)/Var(return) 1.091 | distinct deals per batch 288
+[group8  ] gradient consistency (mean pairwise cosine) +0.0055 +/- 0.0164 | Var(advantage)/Var(return) 0.942 | distinct deals per batch 144

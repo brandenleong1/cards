@@ -1,0 +1,35 @@
+
+=== 2026-10-28 14:22:42 | checkpoint=games/gong_zhu/models/model5/latest_model.pt steps=65536 batches=12 device=cuda
+loaded 8 cached batches in 1s
+recorded 4 more batches in 287s
+12 batches; each has 65536 decisions from 4608 seat-rounds (~1152 distinct deals)
+[e1] fresh EV per batch: +0.00 +0.01 +0.03 +0.02 +0.04 +0.04 +0.03 +0.03 +0.01 +0.03 +0.05
+    last 3 mean: fresh +0.032 | vs MC: all +0.012 SHOW +0.039 PLAY +0.010 | fitted EV on newest batch after last update +0.146 | 34s
+[nohist_e1] fresh EV per batch: +0.00 +0.01 +0.03 +0.04 +0.05 +0.05 +0.04 +0.04 +0.05 +0.05 +0.07
+    last 3 mean: fresh +0.058 | vs MC: all +0.043 SHOW +0.040 PLAY +0.044 | fitted EV on newest batch after last update +0.067 | 33s
+[buf4_e1] fresh EV per batch: +0.00 -0.02 -0.01 -0.03 -0.10 -0.06 -0.14 -0.11 -0.15 -0.10 -0.12
+    last 3 mean: fresh -0.123 | vs MC: all -0.147 SHOW +0.041 PLAY -0.167 | fitted EV on newest batch after last update +0.353 | 123s
+[buf4_e2] fresh EV per batch: -0.01 -0.12 -0.15 -0.24 -0.25 -0.23 -0.29 -0.18 -0.29 -0.31 -0.21
+    last 3 mean: fresh -0.268 | vs MC: all -0.278 SHOW +0.044 PLAY -0.312 | fitted EV on newest batch after last update +0.578 | 232s
+[buf8_e1] fresh EV per batch: +0.00 -0.02 -0.01 -0.03 -0.10 -0.06 -0.10 -0.15 -0.12 -0.13 -0.16
+    last 3 mean: fresh -0.136 | vs MC: all -0.161 SHOW +0.042 PLAY -0.182 | fitted EV on newest batch after last update +0.272 | 209s
+[buf8_nohist_e1] fresh EV per batch: +0.00 +0.01 +0.05 +0.05 +0.08 +0.07 +0.05 +0.06 +0.06 +0.07 +0.09
+    last 3 mean: fresh +0.078 | vs MC: all +0.058 SHOW +0.043 PLAY +0.060 | fitted EV on newest batch after last update +0.086 | 221s
+[bufall_e1] fresh EV per batch: +0.00 -0.02 -0.01 -0.03 -0.10 -0.06 -0.10 -0.15 -0.05 -0.08 -0.15
+    last 3 mean: fresh -0.096 | vs MC: all -0.119 SHOW +0.044 PLAY -0.135 | fitted EV on newest batch after last update +0.223 | 249s
+[ridge one batch, alpha 10] fresh EV per batch: -0.22 -0.21 -0.30 -0.21 -0.28 -0.17 -0.32 -0.25 -0.29 -0.26 -0.22
+    last 3 mean: fresh -0.255 | vs MC: all -0.255 SHOW +0.024 PLAY -0.285 | fitted EV on newest batch after last update +0.266 | 61s
+[ridge one batch, alpha 100] fresh EV per batch: -0.11 -0.11 -0.17 -0.12 -0.15 -0.09 -0.19 -0.14 -0.15 -0.14 -0.12
+    last 3 mean: fresh -0.135 | vs MC: all -0.135 SHOW +0.026 PLAY -0.152 | fitted EV on newest batch after last update +0.250 | 3s
+[ridge one batch, alpha 1000] fresh EV per batch: +0.01 +0.00 -0.01 +0.00 -0.00 +0.02 -0.03 -0.00 +0.00 -0.01 +0.01
+    last 3 mean: fresh +0.001 | vs MC: all +0.001 SHOW +0.031 PLAY -0.003 | fitted EV on newest batch after last update +0.172 | 3s
+[ridge one batch, alpha 10000] fresh EV per batch: +0.03 +0.03 +0.02 +0.03 +0.03 +0.03 +0.02 +0.02 +0.03 +0.02 +0.03
+    last 3 mean: fresh +0.026 | vs MC: all +0.026 SHOW +0.027 PLAY +0.026 | fitted EV on newest batch after last update +0.068 | 3s
+[ridge one batch, alpha 100000] fresh EV per batch: +0.01 +0.01 +0.01 +0.01 +0.01 +0.01 +0.01 +0.01 +0.01 +0.00 +0.01
+    last 3 mean: fresh +0.007 | vs MC: all +0.007 SHOW +0.006 PLAY +0.008 | fitted EV on newest batch after last update +0.013 | 3s
+[ridge all previous batches, alpha 100 per batch] fresh EV per batch: -0.11 -0.03 -0.01 +0.01 +0.02 +0.03 +0.01 +0.03 +0.03 +0.03 +0.04
+    last 3 mean: fresh +0.036 | vs MC: all +0.036 SHOW +0.037 PLAY +0.036 | fitted EV on newest batch after last update +0.066 | 3s
+[ridge all previous batches, alpha 1000 per batch] fresh EV per batch: +0.01 +0.03 +0.03 +0.04 +0.05 +0.05 +0.03 +0.04 +0.05 +0.04 +0.05
+    last 3 mean: fresh +0.044 | vs MC: all +0.044 SHOW +0.039 PLAY +0.045 | fitted EV on newest batch after last update +0.056 | 3s
+[ridge all previous batches, alpha 10000 per batch] fresh EV per batch: +0.03 +0.03 +0.03 +0.03 +0.04 +0.03 +0.03 +0.03 +0.04 +0.03 +0.03
+    last 3 mean: fresh +0.032 | vs MC: all +0.032 SHOW +0.030 PLAY +0.033 | fitted EV on newest batch after last update +0.033 | 3s

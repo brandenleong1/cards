@@ -1,0 +1,21 @@
+
+=== 2026-10-28 12:04:52 | checkpoint=games/gong_zhu/models/model5/latest_model.pt steps=65536 batches=8 device=cuda
+recorded 8 batches x 65536 decisions in 800s
+[base] fresh EV per batch: -0.85 -0.51 -0.74 -0.64 -0.92 -0.35 -0.84
+    last 3 mean: fresh -0.704 | vs MC: all -0.624 SHOW +0.044 PLAY -0.694 | fitted EV after last batch +0.875 | 168s
+[e1] fresh EV per batch: +0.00 +0.01 +0.03 +0.02 +0.04 +0.04 +0.03
+    last 3 mean: fresh +0.038 | vs MC: all +0.024 SHOW +0.039 PLAY +0.022 | fitted EV after last batch +0.120 | 27s
+[scaled] fresh EV per batch: -0.47 -0.41 -0.39 -0.52 -0.63 -0.35 -0.72
+    last 3 mean: fresh -0.570 | vs MC: all -0.547 SHOW +0.043 PLAY -0.609 | fitted EV after last batch +0.889 | 181s
+[scaled_e1] fresh EV per batch: +0.00 +0.03 +0.04 +0.04 +0.05 +0.04 +0.02
+    last 3 mean: fresh +0.037 | vs MC: all +0.018 SHOW +0.040 PLAY +0.017 | fitted EV after last batch +0.235 | 25s
+[noscores] fresh EV per batch: -0.12 -0.10 -0.26 -0.18 -0.25 -0.19 -0.28
+    last 3 mean: fresh -0.241 | vs MC: all -0.276 SHOW +0.037 PLAY -0.308 | fitted EV after last batch +0.851 | 135s
+[nohist] fresh EV per batch: +0.05 +0.05 +0.07 +0.05 +0.08 +0.05 +0.01
+    last 3 mean: fresh +0.049 | vs MC: all +0.031 SHOW +0.036 PLAY +0.031 | fitted EV after last batch +0.193 | 144s
+[mc] fresh EV per batch: -0.69 -0.66 -0.86 -0.85 -0.98 -0.63 -1.11
+    last 3 mean: fresh -0.906 | vs MC: all -0.906 SHOW +0.041 PLAY -1.006 | fitted EV after last batch +0.841 | 141s
+[scaled_mc] fresh EV per batch: -0.31 -0.50 -0.69 -0.78 -0.95 -0.55 -0.92
+    last 3 mean: fresh -0.808 | vs MC: all -0.808 SHOW +0.036 PLAY -0.897 | fitted EV after last batch +0.850 | 147s
+[ridge (linear, scores / 100, MC target)] fresh EV per batch: -0.22 -0.21 -0.30 -0.21 -0.28 -0.17 -0.32
+    last 3 mean: fresh -0.254 | vs MC: all -0.254 SHOW +0.018 PLAY -0.283 | fitted EV after last batch +0.287 | 39s
