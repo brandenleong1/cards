@@ -13,6 +13,9 @@ Methods:
              decision index over the other K - 1 replays (leave-one-out, so it stays unbiased)
 Caveat: a biased estimator (GAE with a poor critic) can also look consistent; the group baseline is unbiased.
 
+Each method is also scored per head (SHOW-only and PLAY-only gradients, from the same decisions), with each head's
+share of the combined gradient's squared norm: the cosine of the combined vector is dominated by the larger head.
+
 Rollouts match training: one sampling learner seat per env, the other three seats play an opponent checkpoint's top choice.
 
 Run from the repo root:
@@ -205,7 +208,8 @@ def policy_gradient(samples: list, adv: np.ndarray) -> torch.Tensor:
                 log_probs, _ = m.actor[head].evaluate_actions(
                     {key: v[phase] for key, v in sub.items()}, actions[idx][phase], masks[idx][phase])
                 (-(log_probs * adv_t[idx][phase]).sum() / n).backward()
-    return torch.cat([(p.grad if p.grad is not None else torch.zeros_like(p)).flatten() for p in m.actor.parameters()]).cpu()
+    return {head: torch.cat([(p.grad if p.grad is not None else torch.zeros_like(p)).flatten() for p in m.actor[head].parameters()]).cpu()
+            for head in ('SHOW', 'PLAY')}
 
 def consistency(grads: list[torch.Tensor]) -> tuple[float, float]:
     cosines = [torch.nn.functional.cosine_similarity(a, b, dim = 0).item() for a, b in itertools.combinations(grads, 2)]
@@ -226,6 +230,10 @@ for k, methods in methods_by_group_size.items():
     log(f'recorded {args.batches} batches of deals played {k}x ({time.time() - t:.0f}s)')
 
 for method, r in results.items():
-    mean_cos, se = consistency(r['grads'])
+    mean_cos, se = consistency([torch.cat([g['SHOW'], g['PLAY']]) for g in r['grads']])
     log(f'[{method:<8}] gradient consistency (mean pairwise cosine) {mean_cos:+.4f} +/- {se:.4f}'
         f' | Var(advantage)/Var(return) {np.mean(r["var_ratios"]):.3f} | distinct deals per batch {np.mean(r["deals"]):.0f}')
+    for head in ('SHOW', 'PLAY'):
+        head_cos, head_se = consistency([g[head] for g in r['grads']])
+        share = np.mean([float(g[head].pow(2).sum() / (g['SHOW'].pow(2).sum() + g['PLAY'].pow(2).sum())) for g in r['grads']])
+        log(f'    {head} only: consistency {head_cos:+.4f} +/- {head_se:.4f} | share of combined squared norm {share:.2f}')
