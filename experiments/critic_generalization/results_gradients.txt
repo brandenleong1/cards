@@ -7,3 +7,25 @@ recorded 8 batches of deals replayed 8x
 [critic  ] gradient consistency (mean pairwise cosine) +0.0058 +/- 0.0121 | Var(advantage)/Var(return) 0.943 | distinct deals per batch 1152
 [group4  ] gradient consistency (mean pairwise cosine) +0.0025 +/- 0.0134 | Var(advantage)/Var(return) 1.091 | distinct deals per batch 288
 [group8  ] gradient consistency (mean pairwise cosine) +0.0055 +/- 0.0164 | Var(advantage)/Var(return) 0.942 | distinct deals per batch 144
+
+=== 2026-10-29 10:48:39 | checkpoint=games/gong_zhu/models/model5/latest_model.pt decisions/batch=65536 batches=8 envs=64
+recorded 8 batches of deals played 1x (2513s)
+[none    ] gradient consistency (mean pairwise cosine) +0.0591 +/- 0.0143 | Var(advantage)/Var(return) 1.000 | distinct deals per batch 4416
+[critic  ] gradient consistency (mean pairwise cosine) +0.0523 +/- 0.0091 | Var(advantage)/Var(return) 0.938 | distinct deals per batch 4416
+
+=== 2026-11-30 15:40:38 | checkpoint=games/gong_zhu/models/model6/gong_zhu_player_700.pt decisions/batch=16384 batches=8 envs=64
+
+=== 2026-11-30 15:42:41 | checkpoint=games/gong_zhu/models/model6/gong_zhu_player_700.pt decisions/batch=16384 batches=8 envs=64
+
+=== 2026-11-30 15:43:49 | checkpoint=games/gong_zhu/models/model6/gong_zhu_player_700.pt decisions/batch=16384 batches=8 envs=64
+
+=== 2026-11-30 15:45:40 | checkpoint=games/gong_zhu/models/model6/gong_zhu_player_700.pt decisions/batch=16384 batches=8 envs=64
+
+=== 2026-11-30 17:49:41 | checkpoint=games/gong_zhu/models/model6/gong_zhu_player_700.pt decisions/batch=16384 batches=8 envs=64
+recorded 8 batches of deals played 1x (513s)
+[none    ] gradient consistency (mean pairwise cosine) +0.0017 +/- 0.0115 | Var(advantage)/Var(return) 1.000 | distinct deals per batch 1152
+    SHOW only: consistency +0.2965 +/- 0.0568 | share of combined squared norm 0.04
+    PLAY only: consistency -0.0107 +/- 0.0119 | share of combined squared norm 0.96
+[critic  ] gradient consistency (mean pairwise cosine) -0.0029 +/- 0.0137 | Var(advantage)/Var(return) 0.587 | distinct deals per batch 1152
+    SHOW only: consistency +0.1926 +/- 0.0707 | share of combined squared norm 0.04
+    PLAY only: consistency -0.0128 +/- 0.0140 | share of combined squared norm 0.96
