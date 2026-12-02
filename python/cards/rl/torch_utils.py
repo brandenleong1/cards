@@ -61,3 +61,6 @@ def compile_models(
 
     return critic, actor
 
+def get_masked_states(states: dict[str, torch.Tensor], mask: torch.Tensor) -> dict[str, torch.Tensor]:
+    return {k: v[mask] for k, v in states.items()}
+

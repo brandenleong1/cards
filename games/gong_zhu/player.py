@@ -28,10 +28,14 @@ from typing import TYPE_CHECKING, Any, cast
 from cards.rl.eval.rating_system import RatingSystem
 from cards.rl.eval.results import RunInfo
 from cards.rl.nn.blocks import TrickSequenceEncoder
+from cards.rl.encoding import one_hot_encode
 from cards.rl import checkpoint_io
 from cards.rl import torch_utils
+from cards.deck import card_str_to_idx
+from cards.ws_protocol import json_parser, to_bigint
 
 from player_cli import parse_arguments, with_defaults
+from player_spec import *
 
 try:
     from cards import gong_zhu
@@ -41,55 +45,6 @@ except ImportError:
 if TYPE_CHECKING:
     from cards.gong_zhu import Env as NativeEnv
 
-
-GAME_SETTINGS: dict[str, Any] = {}
-GAME_SETTINGS['NUM_PLAYERS'] =  4
-GAME_SETTINGS['NUM_CARDS'] =    52 * 1
-GAME_SETTINGS['SETTINGS'] =     {'expose3': True, 'zhu_yang_man_juan': True, 'num_players': GAME_SETTINGS['NUM_PLAYERS']}
-
-class GameStates(enum.Enum):
-    SHOW_3 =        0
-    SHOW_ALL =      1
-    PLAY_0 =        2
-    PLAY_1 =        3
-    PLAY_2 =        4
-    PLAY_3 =        5
-    SCORE =         6
-    LEADERBOARD =   7
-
-
-def update_environment_settings(msg: dict) -> None:
-    GAME_SETTINGS['NUM_CARDS'] =    52 * msg['data']['gameData']['numDecks']
-    if len(msg['data']['gameData']['turnOrder']):
-        GAME_SETTINGS['NUM_PLAYERS'] =  len(msg['data']['gameData']['turnOrder'])
-
-def one_hot_encode(size: int, arr: np.ndarray, axis: int = 0, **kwargs) -> np.ndarray:
-    if arr.ndim <= 1:
-        out = np.zeros((size,), **kwargs)
-        if arr.size:
-            out[arr.astype(np.intp, copy = False)] = 1
-        return out
-
-    def one_hot_slice(arr: np.ndarray) -> np.ndarray:
-        out = np.zeros((size,), **kwargs)
-        if len(arr):
-            out[arr] = 1
-        return out
-
-    return np.apply_along_axis(func1d = one_hot_slice, axis = axis, arr = arr)
-
-def card_str_to_idx(card: str) -> int:
-    rank_map: dict = {e: i for i, e in enumerate('A 2 3 4 5 6 7 8 9 10 J Q K'.split(' '))}
-    suit_map: dict = {e: i for i, e in enumerate('♠♥♦♣')}
-    rank: int = rank_map[card[:-1]]
-    suit: int = suit_map[card[-1]]
-    return rank + (suit * 13)
-
-def json_parser(obj: dict) -> Any:
-    if type(obj.get('$bigint')) == str:
-        return int(obj['$bigint'], base = 10)
-    else:
-        return obj
 
 class BotConnection(ClientConnection):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -132,7 +87,7 @@ class ActorNN(torch.nn.Module):
         # inputs.shape: (B, dim(obs))
         # mask.shape:   (B, dim(act))
 
-        state, play_history, leader_history = MultiAgentEnv.serialize_state(states)
+        state, play_history, leader_history = GongZhuSpec.serialize_state(states)
 
         state = self.state_encoder(state)
         history = self.history_encoder(play_history, leader_history)
@@ -169,69 +124,12 @@ class ActorNN(torch.nn.Module):
 
         return actions, log_probs
 
-    def calculate_action_mask(self, state: dict[str, np.ndarray]) -> np.ndarray:
-        legal_cards = set()
-
-        game_state = [game_state.name for game_state in GameStates if game_state.value == np.argmax(state['game_state']).item()][0]
-
-        if game_state in {'SHOW_3', 'SHOW_ALL'}:
-            exposed = np.any(state['exposed'] > 1, axis = 0)
-            legal_cards.update(card for card in [11, 13, 36, 48] if state['hand'][card] == 1 and not exposed[card])
-
-        elif game_state in {'PLAY_0'}:
-            hand = np.where(state['hand'] == 1)[0].tolist()
-            exposed = np.where(np.any(state['exposed'] > 1, axis = 0))[0].tolist()
-            hidden = set(hand) - set(exposed)
-            legal_cards.update(hidden)
-
-            my_exposed = set(hand) & set(exposed)
-            suit_lens = {}
-            for key, group in it.groupby(sorted(hand), key = lambda e: e // 13):
-                suit_lens[key] = len(list(group))
-
-            legal_cards.update(e for e in my_exposed if suit_lens[e // 13] == 1)
-
-        elif game_state in {'PLAY_1', 'PLAY_2', 'PLAY_3'}:
-            trick = np.where(np.count_nonzero(state['leader_history'], axis = 1) != 0)[0][-1]
-
-            assert np.count_nonzero(state['leader_history'][trick]) == 1
-            leader = np.argmax(state['leader_history'][trick])
-
-            assert np.count_nonzero(state['play_history'][trick][leader]) == 1
-            trick_suit = np.argmax(state['play_history'][trick][leader]) // 13
-
-            hand = np.where(state['hand'] == 1)[0]
-            filtered_hand = hand[hand // 13 == trick_suit]
-
-            if len(filtered_hand) == 1:
-                legal_cards.update(filtered_hand.tolist())
-            elif len(filtered_hand) > 1:
-                exposed = np.where(np.any(state['exposed'] > 1, axis = 0))[0].tolist()
-                hidden = set(filtered_hand.tolist()) - set(exposed)
-                legal_cards.update(hidden)
-            else:
-                legal_cards.update(hand.tolist())
-
-        else:
-            raise ValueError(f'Unknown game_state [{game_state}]')
-
-        out_dim = GAME_SETTINGS['NUM_CARDS']
-        mask = np.zeros(out_dim, dtype = np.float32)
-        valid = np.fromiter(legal_cards, dtype = np.intp)
-        mask[valid[valid < out_dim]] = 1
-
-        # hand = np.where(state['hand'] == 1)[0]
-        # masked_hand = np.where(np.isin(hand, list(legal_cards)), 1, 0)
-        # padded_hand = np.pad(masked_hand, pad_width = (0, out_dim - len(masked_hand)), mode = 'constant', constant_values = 0)
-
-        return mask
-
     def evaluate_actions(self, states: dict[str, torch.Tensor], actions: torch.Tensor, masks: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # states.shape:     (B, dim(obs))
         # actions.shape:    (B, dim(act))
         # masks.shape:      (B, dim(act))
 
-        state, play_history, leader_history = MultiAgentEnv.serialize_state(states)
+        state, play_history, leader_history = GongZhuSpec.serialize_state(states)
 
         state = self.state_encoder(state)
         history = self.history_encoder(play_history, leader_history)
@@ -277,15 +175,6 @@ class ActorNN(torch.nn.Module):
         # entropy.shape:    (,)
         return log_probs, entropy
 
-    @staticmethod
-    def get_module_type_from_game_state(game_state: str) -> str:
-        if game_state.startswith('SHOW'):
-            return 'SHOW'
-        elif game_state.startswith('PLAY'):
-            return 'PLAY'
-        else:
-            raise ValueError(f'Unknown game_state [{game_state}]')
-
 class CriticNN(torch.nn.Module):
     def __init__(
         self,
@@ -315,7 +204,7 @@ class CriticNN(torch.nn.Module):
         # inputs.shape: (B, dim(obs))
         # return.shape: (B,)
 
-        state, play_history, leader_history = MultiAgentEnv.serialize_state(states)
+        state, play_history, leader_history = GongZhuSpec.serialize_state(states)
 
         state = self.state_encoder(state)
         history = self.history_encoder(play_history, leader_history)
@@ -329,11 +218,6 @@ class ActorDict(torch.nn.ModuleDict):
         return cast(ActorNN, super().__getitem__(key))
 
 class MultiAgentEnv:
-    serialize_state_order = {
-        'state': ('game_state', 'hand', 'scores', 'current_trick', 'collected_cards', 'exposed'),
-        'history': ('play_history', 'leader_history')
-    }
-
     class ModelModes(enum.Enum):
         train =         0
         infer =         1
@@ -343,9 +227,11 @@ class MultiAgentEnv:
         args: argparse.Namespace | None = None,
         mode: MultiAgentEnv.ModelModes | None = None,
         actor: ActorDict | None = None,
-        critic: CriticNN | None = None) -> None:
+        critic: CriticNN | None = None
+    ) -> None:
 
         self.args = with_defaults(args)
+        self.game_spec = GongZhuSpec()
 
         self.device: torch.device = torch_utils.resolve_device(self.args.device)
 
@@ -370,7 +256,7 @@ class MultiAgentEnv:
             loader = lambda source : cast(ActorDict, checkpoint_io.load_actor(
                 source = source,
                 create_new_actor = self.create_actor,
-                dummy_state = MultiAgentEnv.get_dummy_state(),
+                dummy_state = self.game_spec.get_dummy_state(),
                 dummy_mask = torch.ones(1, GAME_SETTINGS['NUM_CARDS']),
                 device = self.device
             ))
@@ -477,7 +363,7 @@ class MultiAgentEnv:
         self.mode = mode
 
     def compile_models(self) -> None:
-        dummy = {k: v.to(self.device) for k, v in MultiAgentEnv.get_dummy_state().items()}
+        dummy = {k: v.to(self.device) for k, v in self.game_spec.get_dummy_state().items()}
         dummy_mask = torch.ones(1, GAME_SETTINGS['NUM_CARDS'], device = self.device)
         self.critic, _ = torch_utils.compile_models(self.actor, self.critic, dummy, dummy_mask)
 
@@ -618,20 +504,6 @@ class MultiAgentEnv:
             reward = self.get_reward_from_state_transition(prev_state, new_state)
             self._episode_rewards[stream][-1] += reward
 
-    def action_to_commands(self, action: torch.Tensor, observation: dict, seat: int) -> list[str]:
-        commands: list[str] = []
-        game_state = observation['gameState']
-
-        if game_state.startswith('SHOW') or game_state.startswith('PLAY'):
-            cards_to_play = torch.nonzero(action, as_tuple = True)[0].tolist()
-            cards_to_play_idxs = np.where(np.isin(observation['hands'][seat][0], cards_to_play))[0].tolist()
-            if game_state.startswith('PLAY') or torch.sum(action).item() != 0:
-                commands.append('PLAY ' + ' '.join(str(e) for e in cards_to_play_idxs))
-            if game_state.startswith('SHOW'):
-                commands.append('PASS')
-
-        return commands
-
     async def train(self) -> None:
         gc.collect()
         gc.freeze()
@@ -732,14 +604,14 @@ class MultiAgentEnv:
             if seat < 0:
                 break
 
-            module_type = ActorNN.get_module_type_from_game_state(game_state)
+            module_type = self.game_spec.get_actor_module_type(game_state)
             if module_type == '':
                 break
 
             with torch.no_grad():
                 actions, log_probs, inputs, mask = self.get_action(seat, module_type, actor = self.eval_actors[seat])
 
-            for command in self.action_to_commands(actions[0], self.latest_observation(seat), seat):
+            for command in self.game_spec.action_to_commands(actions[0], self.latest_observation(seat), seat):
                 self.apply_command(env, 0, seat, command)
 
             for observed_seat in range(self.num_agents):
@@ -766,7 +638,7 @@ class MultiAgentEnv:
             if seat < 0:
                 continue
 
-            module_type = ActorNN.get_module_type_from_game_state(game_state)
+            module_type = self.game_spec.get_actor_module_type(game_state)
             if module_type == '':
                 continue
 
@@ -788,7 +660,7 @@ class MultiAgentEnv:
 
             states = [self._latest_state[stream] for stream, env, seat, mt in items]
             inputs = {k: torch.tensor(np.stack([state[k] for state in states]), dtype = torch.float32) for k in states[0]}
-            masks = torch.tensor(np.stack([actor[module_type].calculate_action_mask(state) for state in states]))
+            masks = torch.tensor(np.stack([self.game_spec.calculate_action_mask(state) for state in states]))
 
             with torch.no_grad():
                 actions, log_probs = actor[module_type]({k: v.to(self.device) for k, v in inputs.items()}, masks.to(self.device))
@@ -809,7 +681,7 @@ class MultiAgentEnv:
                     self._episode_ts[stream] += 1
                     recorded += 1
 
-                for command in self.action_to_commands(actions[i], self.latest_observation(stream), seat):
+                for command in self.game_spec.action_to_commands(actions[i], self.latest_observation(stream), seat):
                     self.apply_command(env, stream // self.num_agents, seat, command)
 
         return recorded
@@ -965,7 +837,7 @@ class MultiAgentEnv:
                         await self.unlock_processing_event(ws_idx)
                         return
 
-                    actor_module_type = ActorNN.get_module_type_from_game_state(self.latest_observation(ws_idx)['gameState'])
+                    actor_module_type = self.game_spec.get_actor_module_type(self.latest_observation(ws_idx)['gameState'])
 
                     if actor_module_type == '':
                         await self.unlock_processing_event(ws_idx)
@@ -1004,7 +876,7 @@ class MultiAgentEnv:
 
     def update_latest_from_gui_observation(self, observation: dict, ws_idx: int, turn_idx: int) -> None:
         trick: int = round(len(observation['stacks'][0]) / len(observation['turnOrder']))
-        partial_state: dict[str, np.ndarray] = MultiAgentEnv.encode_observation(observation, turn_idx)
+        partial_state: dict[str, np.ndarray] = self.game_spec.encode_observation(observation, turn_idx)
 
         if observation['gameState'].startswith('PLAY_'):
             self._leader_history[ws_idx][trick] = one_hot_encode(
@@ -1083,7 +955,7 @@ class MultiAgentEnv:
             actor = self.actor
 
         inputs = {k: torch.tensor(v, dtype = torch.float32).unsqueeze(0).to(self.device) for k, v in self.latest_state(ws_idx).items()}
-        mask = torch.tensor(np.array([actor[actor_module_type].calculate_action_mask(self.latest_state(ws_idx))])).to(self.device)
+        mask = torch.tensor(np.array([self.game_spec.calculate_action_mask(self.latest_state(ws_idx))])).to(self.device)
 
         actions, log_probs = actor[actor_module_type](inputs, mask)
 
@@ -1093,7 +965,7 @@ class MultiAgentEnv:
         if self._latest_observation[ws_idx] is None:
             return
 
-        commands = self.action_to_commands(action, self.latest_observation(ws_idx), turn_idx)
+        commands = self.game_spec.action_to_commands(action, self.latest_observation(ws_idx), turn_idx)
 
         ws = self.ws_list[ws_idx]
         assert ws is not None
@@ -1109,103 +981,12 @@ class MultiAgentEnv:
                 'tag': 'sendCommand',
                 'data': command,
                 'timestamp': int(time.time() * 1000),
-                'currentFrame': {'$bigint': str(observation['currentFrame'] if observation is not None else -1)}
+                'currentFrame': to_bigint(observation['currentFrame'] if observation is not None else -1)
             }))
 
-    @staticmethod
-    def encode_observation(observation: dict, turn_idx: int) -> dict[str, np.ndarray]:
-
-        game_state: np.ndarray = one_hot_encode(
-            size = len(GameStates),
-            arr = np.array([GameStates[observation['gameState']].value]),
-            dtype = np.float32
-        )
-
-        hand: np.ndarray = one_hot_encode(
-            size = 52,
-            arr = np.array(observation['hands'][turn_idx][0]),
-            dtype = np.float32
-        )
-
-        scores: np.ndarray = np.array(observation['scores'], dtype = np.float32)[:, 1]
-
-        current_trick: np.ndarray = np.array([one_hot_encode(
-            size = GAME_SETTINGS['NUM_CARDS'],
-            arr = np.array(hand[3]),
-            dtype = np.float32
-        ) for hand in observation['hands']])
-
-        collected_cards: np.ndarray = np.array([one_hot_encode(
-            size = GAME_SETTINGS['NUM_CARDS'],
-            arr = np.array(hand[2]),
-            dtype = np.float32
-        ) for hand in observation['hands']])
-
-        exposed: np.ndarray = np.ones((GAME_SETTINGS['NUM_PLAYERS'], GAME_SETTINGS['NUM_CARDS']), dtype = np.float32)
-        values: dict[int, int] = {shown_card: value for shown_card, value in observation['stacks'][1]}
-        for i, _hand in enumerate(observation['hands']):
-            for card in _hand[1]:
-                if card in values.keys():
-                    exposed[i, card] = values[card]
-
-        return {
-            'game_state':       game_state,
-            'hand':             hand,
-            'scores':           np.roll(scores,             -turn_idx, axis = 0),
-            'current_trick':    np.roll(current_trick,      -turn_idx, axis = 0),
-            'collected_cards':  np.roll(collected_cards,    -turn_idx, axis = 0),
-            'exposed':          np.roll(exposed,            -turn_idx, axis = 0)
-        }
-
-    @staticmethod
-    def get_value_from_state(state: dict[str, np.ndarray]) -> float:
-        return state['scores'][0] - np.mean(state['scores'])
-
     def get_reward_from_state_transition(self, old_state: dict[str, np.ndarray], new_state: dict[str, np.ndarray]) -> float:
-        raw_reward = MultiAgentEnv.get_value_from_state(new_state) - MultiAgentEnv.get_value_from_state(old_state)
+        raw_reward = self.game_spec.get_value_from_state(new_state) - self.game_spec.get_value_from_state(old_state)
         return raw_reward * self.reward_scale
-
-    @staticmethod
-    def get_masked_states(states: dict[str, torch.Tensor], mask: torch.Tensor) -> dict[str, torch.Tensor]:
-        return {k: v[mask] for k, v in states.items()}
-
-    @staticmethod
-    def get_dummy_state() -> dict[str, torch.Tensor]:
-        num_players = GAME_SETTINGS['NUM_PLAYERS']
-        num_cards = GAME_SETTINGS['NUM_CARDS']
-        num_tricks = math.ceil(num_cards / num_players)
-
-        return {
-            'game_state':       torch.zeros(1, len(GameStates)),
-            'hand':             torch.zeros(1, num_cards),
-            'scores':           torch.zeros(1, num_players),
-            'current_trick':    torch.zeros(1, num_players * num_cards),
-            'collected_cards':  torch.zeros(1, num_players * num_cards),
-            'exposed':          torch.zeros(1, num_players * num_cards),
-            'play_history':     torch.zeros(1, num_tricks * num_players * num_cards),
-            'leader_history':   torch.zeros(1, num_tricks * num_players)
-        }
-
-    @staticmethod
-    def serialize_state(states: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-
-        num_players = GAME_SETTINGS['NUM_PLAYERS']
-        num_cards = GAME_SETTINGS['NUM_CARDS']
-        num_tricks = math.ceil(num_cards / num_players)
-
-        play_history = states['play_history'].reshape(-1, num_tricks, num_players, num_cards)
-        leader_history = states['leader_history'].reshape(-1, num_tricks, num_players)
-
-        cards_played_per_player = play_history.sum(dim = 1).flatten(start_dim = 1)          # (B, P * C)
-        cards_remaining = 1 - play_history.sum(dim = (1, 2)).clamp(0, 1)                    # (B, C)
-        tricks_won = leader_history.sum(dim = 1)                                            # (B, P)
-        trick_number = leader_history.any(dim = -1).sum(dim = -1, keepdim = True).float()   # (B, 1)
-
-        state_parts = [states[k].flatten(start_dim = 1) for k in MultiAgentEnv.serialize_state_order['state']]
-        state_parts.extend([cards_played_per_player, cards_remaining, tricks_won, trick_number])
-        state = torch.concatenate(state_parts, dim = -1)
-
-        return state, play_history, leader_history
 
     def end_episode(self, ws_idx: int) -> None:
         if self._episode_ts[ws_idx] <= 0 or len(self._episode_rewards[ws_idx]) == 0:
@@ -1289,7 +1070,7 @@ class MultiAgentEnv:
                 end = start + mini_batch_len
                 mini_batch_indices = indices[start:end]
 
-                mini_batch_states =         MultiAgentEnv.get_masked_states(batch_states, mini_batch_indices)
+                mini_batch_states =         torch_utils.get_masked_states(batch_states, mini_batch_indices)
                 mini_batch_actions =        batch_actions[mini_batch_indices]
                 mini_batch_action_masks =   batch_action_masks[mini_batch_indices]
                 mini_batch_log_probs =      batch_log_probs[mini_batch_indices]
@@ -1303,7 +1084,7 @@ class MultiAgentEnv:
 
                 if mini_batch_show_mask.any():
                     show_log_probs, show_entropy = self.actor['SHOW'].evaluate_actions(
-                        MultiAgentEnv.get_masked_states(mini_batch_states, mini_batch_show_mask),
+                        torch_utils.get_masked_states(mini_batch_states, mini_batch_show_mask),
                         mini_batch_actions[mini_batch_show_mask],
                         mini_batch_action_masks[mini_batch_show_mask]
                     )
@@ -1312,7 +1093,7 @@ class MultiAgentEnv:
 
                 if mini_batch_play_mask.any():
                     play_log_probs, play_entropy = self.actor['PLAY'].evaluate_actions(
-                        MultiAgentEnv.get_masked_states(mini_batch_states, mini_batch_play_mask),
+                        torch_utils.get_masked_states(mini_batch_states, mini_batch_play_mask),
                         mini_batch_actions[mini_batch_play_mask],
                         mini_batch_action_masks[mini_batch_play_mask]
                     )
@@ -1418,14 +1199,14 @@ class MultiAgentEnv:
 
         # with torch.no_grad():
         #   sample_idx = torch.randperm(batch_len)[:20]
-        #   sample_states = MultiAgentEnv.get_masked_states(batch_states, sample_idx)
+        #   sample_states = torch_utils.get_masked_states(batch_states, sample_idx)
         #   sample_returns = batch_returns[sample_idx]
 
         #   predicted = torch.zeros(20)
         #   for i, idx in enumerate(sample_idx):
         #       if play_mask[idx]:
         #           predicted[i] = self.critic['PLAY'](
-        #               MultiAgentEnv.get_masked_states(batch_states, idx.unsqueeze(0))
+        #               torch_utils.get_masked_states(batch_states, idx.unsqueeze(0))
         #           )
 
         #   with open(log_path, 'a') as f:
