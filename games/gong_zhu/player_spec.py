@@ -3,6 +3,7 @@ from __future__ import annotations
 import enum
 import itertools as it
 import math
+import re
 
 import numpy as np
 import torch
@@ -10,7 +11,8 @@ import torch
 from typing import Any
 
 from cards.rl.encoding import one_hot_encode
-from cards.rl.game_spec import GameSpec
+from cards.rl.game_spec import GameSpec, PlayerView
+from cards.deck import card_str_to_idx
 
 
 GAME_SETTINGS: dict[str, Any]   = {}
@@ -47,6 +49,9 @@ class GongZhuSpec(GameSpec):
             action_dim = GAME_SETTINGS['NUM_CARDS'],
             actor_heads = ('SHOW', 'PLAY')
         )
+
+    def new_player_view(self, player_id: int) -> GongZhuView:
+        return GongZhuView(self, player_id)
 
     @staticmethod
     def serialize_state(states: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -208,4 +213,76 @@ class GongZhuSpec(GameSpec):
             'play_history':     torch.zeros(1, num_tricks * num_players * num_cards),
             'leader_history':   torch.zeros(1, num_tricks * num_players)
         }
+
+class GongZhuView(PlayerView):
+    def __init__(self, game_spec: GameSpec, player_id: int) -> None:
+        super().__init__(player_id)
+
+        self.game_spec = game_spec
+
+        self.reset_game_state()
+
+    def reset_game_state(self) -> None:
+        num_tricks = math.ceil(GAME_SETTINGS['NUM_CARDS'] / GAME_SETTINGS['NUM_PLAYERS'])
+
+        self.play_history =             np.zeros((
+                                            num_tricks,
+                                            GAME_SETTINGS['NUM_PLAYERS'],
+                                            GAME_SETTINGS['NUM_CARDS']
+                                        ), dtype = np.int8)
+        self.leader_history =           np.zeros((
+                                            num_tricks,
+                                            GAME_SETTINGS['NUM_PLAYERS']
+                                        ), dtype = np.int8)
+        self.latest_observation =       None
+        self.latest_state =             None
+
+    def update_from_gui_observation(self, observation: dict, turn_idx: int) -> None:
+        trick: int = round(len(observation['stacks'][0]) / len(observation['turnOrder']))
+        partial_state: dict[str, np.ndarray] = self.game_spec.encode_observation(observation, turn_idx)
+
+        if observation['gameState'].startswith('PLAY_'):
+            self.leader_history[trick] = one_hot_encode(
+                size = GAME_SETTINGS['NUM_PLAYERS'],
+                arr = np.array([observation['turnFirstIdx']]),
+                dtype = np.int8
+            )
+
+            for i, hand in enumerate(observation['hands']):
+                self.play_history[trick][i] = one_hot_encode(
+                    size = GAME_SETTINGS['NUM_CARDS'],
+                    arr = np.array(hand[3]),
+                    dtype = np.int8
+                )
+
+        state = partial_state | {
+            'play_history':     np.roll(self.play_history,      -turn_idx, axis = 1),
+            'leader_history':   np.roll(self.leader_history,    -turn_idx, axis = 1)
+        }
+
+        self.latest_observation = observation
+        self.latest_state = state
+
+    def update_from_console_observation(self, lines: list[str]) -> None:
+        for line in lines:
+            match: re.Match | None = re.match('Player \\[(.*)\\] played card \\[(.*)\\]', line)
+            if match:
+                username: str; card: str
+                username, card = match.groups()
+                card_int: int = card_str_to_idx(card)
+
+                if self.latest_observation is None:
+                    continue
+
+                trick: int = round(len(self.ensure_latest_observation()['stacks'][0]) / len(self.ensure_latest_observation()['turnOrder']))
+
+                if trick >= self.play_history.shape[0]:
+                    continue
+
+                player_idx: int = self.ensure_latest_observation()['turnOrder'].index(username)
+                self.play_history[trick][player_idx] = one_hot_encode(
+                    size = GAME_SETTINGS['NUM_CARDS'],
+                    arr = np.array([card_int]),
+                    dtype = np.int8
+                )
 

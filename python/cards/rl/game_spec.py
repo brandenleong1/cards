@@ -10,20 +10,10 @@ if TYPE_CHECKING:
     import torch
 
 
-class GameSpec(ABC):
-    def __init__(self, name: str, num_players: int, action_dim: int, actor_heads: tuple[str, ...]) -> None:
-        if len(actor_heads) == 0:
-            raise ValueError(f'Argument [actor_heads] must be non-empty')
-
-        if len(set(actor_heads)) != len(actor_heads):
-            raise ValueError(f'Argument [actor_heads] must contain unique elements (got {actor_heads})')
-
-        self.name: str =                        name
-        self.num_players: int =                 num_players
-        self.action_dim: int =                  action_dim
-        self.actor_heads: tuple[str, ...] =     tuple(actor_heads)
-
-        self._base_initialized = True
+class RequiresSuperInit:
+    def __init__(self) -> None:
+        super().__init__()
+        self._super_init_called: bool = True
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -36,10 +26,28 @@ class GameSpec(ABC):
         @wraps(orig_init)
         def checked_init(self, *args: Any, **kwargs: Any) -> None:
             orig_init(self, *args, **kwargs)
-            if not getattr(self, '_base_initialized', False):
+            if not getattr(self, '_super_init_called', False):
                 raise TypeError(f'{cls.__name__}.__init__() must call super().__init__(...)')
 
         cls.__init__ = checked_init
+
+class GameSpec(RequiresSuperInit, ABC):
+    def __init__(self, name: str, num_players: int, action_dim: int, actor_heads: tuple[str, ...]) -> None:
+        super().__init__()
+
+        if len(actor_heads) == 0:
+            raise ValueError(f'Argument [actor_heads] must be non-empty')
+
+        if len(set(actor_heads)) != len(actor_heads):
+            raise ValueError(f'Argument [actor_heads] must contain unique elements (got {actor_heads})')
+
+        self.name: str =                        name
+        self.num_players: int =                 num_players
+        self.action_dim: int =                  action_dim
+        self.actor_heads: tuple[str, ...] =     tuple(actor_heads)
+
+    @abstractmethod
+    def new_player_view(self, player_id: int) -> PlayerView: ...
 
     @staticmethod
     @abstractmethod
@@ -62,4 +70,32 @@ class GameSpec(ABC):
 
     @abstractmethod
     def get_dummy_state(self) -> dict[str, torch.Tensor]: ...
+
+class PlayerView(RequiresSuperInit, ABC):
+    def __init__(self, player_id: int) -> None:
+        super().__init__()
+
+        self.player_id: int =                               player_id
+
+        self.latest_observation: dict | None =              None
+        self.latest_state: dict[str, np.ndarray] | None =   None
+
+    @abstractmethod
+    def reset_game_state(self) -> None: ...
+
+    def ensure_latest_observation(self) -> dict:
+        observation = self.latest_observation
+        assert observation is not None, f'No observation received yet for [{self.player_id}]'
+        return observation
+
+    def ensure_latest_state(self) -> dict[str, np.ndarray]:
+        state = self.latest_state
+        assert state is not None, f'No state received yet for [{self.player_id}]'
+        return state
+
+    @abstractmethod
+    def update_from_gui_observation(self, observation: dict, turn_idx: int) -> None: ...
+
+    @abstractmethod
+    def update_from_console_observation(self, lines: list[str]) -> None: ...
 

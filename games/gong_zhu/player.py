@@ -9,7 +9,6 @@ import json
 import math
 import os
 import random
-import re
 import sys
 import time
 import traceback
@@ -28,14 +27,13 @@ from typing import TYPE_CHECKING, Any, cast
 from cards.rl.eval.rating_system import RatingSystem
 from cards.rl.eval.results import RunInfo
 from cards.rl.nn.blocks import TrickSequenceEncoder
-from cards.rl.encoding import one_hot_encode
 from cards.rl import checkpoint_io
 from cards.rl import torch_utils
-from cards.deck import card_str_to_idx
 from cards.ws_protocol import json_parser, to_bigint
 
 from player_cli import parse_arguments, with_defaults
 from player_spec import *
+from cards.rl.game_spec import PlayerView
 
 try:
     from cards import gong_zhu
@@ -301,26 +299,14 @@ class MultiAgentEnv:
         self.huber_loss_delta: float =              2.0
 
     def reset(self) -> None:
-        num_tricks = math.ceil(GAME_SETTINGS['NUM_CARDS'] / GAME_SETTINGS['NUM_PLAYERS'])
-
         self.num_streams: int =                                         self.num_envs * self.num_agents
 
 
         self._turn_order: list[str | None] =                            [None                   for _ in range(self.num_agents)]
 
-        self._latest_observation: list[dict | None] =                   [None                   for _ in range(self.num_streams)]
-        self._latest_state: list[dict[str, np.ndarray] | None] =        [None                   for _ in range(self.num_streams)]
+        self._player_views: list[PlayerView] =                          [self.game_spec.new_player_view(i)
+                                                                                                for i in range(self.num_streams)]
         self._latest_actions: list[list[dict[str, Any]]] =              [list()                 for _ in range(self.num_streams)]
-
-        self._play_history: list[np.ndarray] =                          [np.zeros((
-                                                                            num_tricks,
-                                                                            GAME_SETTINGS['NUM_PLAYERS'],
-                                                                            GAME_SETTINGS['NUM_CARDS']
-                                                                        ), dtype = np.int8)     for _ in range(self.num_streams)]
-        self._leader_history: list[np.ndarray] =                        [np.zeros((
-                                                                            num_tricks,
-                                                                            GAME_SETTINGS['NUM_PLAYERS']
-                                                                        ), dtype = np.int8)     for _ in range(self.num_streams)]
 
         self._opponent_actors: list[ActorDict | None] =                 [None                   for _ in range(self.num_streams)]
 
@@ -340,24 +326,9 @@ class MultiAgentEnv:
 
         self._rollout_progressbar: tqdm | None =                        None
 
-    def latest_observation(self, ws_idx: int) -> dict:
-        observation = self._latest_observation[ws_idx]
-        assert observation is not None, f'No observation received yet for [{ws_idx}]'
-        return observation
-
-    def latest_state(self, ws_idx: int) -> dict[str, np.ndarray]:
-        state = self._latest_state[ws_idx]
-        assert state is not None, f'No state received yet for [{ws_idx}]'
-        return state
-
     def reset_game_state(self, ws_idx: int) -> None:
-        num_tricks = math.ceil(GAME_SETTINGS['NUM_CARDS'] / GAME_SETTINGS['NUM_PLAYERS'])
-
-        self._play_history[ws_idx] =            np.zeros((num_tricks, GAME_SETTINGS['NUM_PLAYERS'], GAME_SETTINGS['NUM_CARDS']), dtype = np.int8)
-        self._leader_history[ws_idx] =          np.zeros((num_tricks, GAME_SETTINGS['NUM_PLAYERS']), dtype = np.int8)
-        self._latest_observation[ws_idx] =      None
-        self._latest_state[ws_idx] =            None
-        self._latest_actions[ws_idx] =          list()
+        self._player_views[ws_idx].reset_game_state()
+        self._latest_actions[ws_idx] = list()
 
     def set_mode(self, mode: MultiAgentEnv.ModelModes) -> None:
         self.mode = mode
@@ -489,17 +460,17 @@ class MultiAgentEnv:
     def get_observation(self, env: NativeEnv, env_idx: int, seat: int) -> None:
         stream = env_idx * self.num_agents + seat
 
-        prev_state = self._latest_state[stream]
-        prev_observation = self._latest_observation[stream]
+        prev_state = self._player_views[stream].latest_state
+        prev_observation = self._player_views[stream].latest_observation
 
         observation = env.raw_state(seat)
-        self.update_latest_from_gui_observation(observation, stream, seat)
+        self._player_views[stream].update_from_gui_observation(observation, seat)
 
         prev_frame = prev_observation['currentFrame'] if prev_observation is not None else None
         if prev_frame is not None and prev_frame == observation['currentFrame']:
             return
 
-        new_state = self._latest_state[stream]
+        new_state = self._player_views[stream].latest_state
         if prev_state is not None and new_state is not None and len(self._episode_rewards[stream]) > 0:
             reward = self.get_reward_from_state_transition(prev_state, new_state)
             self._episode_rewards[stream][-1] += reward
@@ -611,14 +582,13 @@ class MultiAgentEnv:
             with torch.no_grad():
                 actions, log_probs, inputs, mask = self.get_action(seat, module_type, actor = self.eval_actors[seat])
 
-            for command in self.game_spec.action_to_commands(actions[0], self.latest_observation(seat), seat):
+            for command in self.game_spec.action_to_commands(actions[0], self._player_views[seat].ensure_latest_observation(), seat):
                 self.apply_command(env, 0, seat, command)
 
             for observed_seat in range(self.num_agents):
                 self.get_observation(env, 0, observed_seat)
 
-        final_state = self._latest_state[0]
-        assert final_state is not None
+        final_state = self._player_views[0].ensure_latest_state()
 
         return list(final_state['scores'])
 
@@ -658,7 +628,7 @@ class MultiAgentEnv:
             first_stream = items[0][0]
             actor = self.actor if self._opponent_actors[first_stream] is None else self._opponent_actors[first_stream]
 
-            states = [self._latest_state[stream] for stream, env, seat, mt in items]
+            states = [self._player_views[stream].latest_state for stream, env, seat, mt in items]
             inputs = {k: torch.tensor(np.stack([state[k] for state in states]), dtype = torch.float32) for k in states[0]}
             masks = torch.tensor(np.stack([self.game_spec.calculate_action_mask(state) for state in states]))
 
@@ -681,7 +651,7 @@ class MultiAgentEnv:
                     self._episode_ts[stream] += 1
                     recorded += 1
 
-                for command in self.game_spec.action_to_commands(actions[i], self.latest_observation(stream), seat):
+                for command in self.game_spec.action_to_commands(actions[i], self._player_views[stream].ensure_latest_observation(), seat):
                     self.apply_command(env, stream // self.num_agents, seat, command)
 
         return recorded
@@ -694,7 +664,7 @@ class MultiAgentEnv:
     def broadcast_console_messages(self, env_idx: int, seat: int, messages: list[dict[str, Any]]) -> None:
         for observer in range(self.num_agents):
             console = [message['msg'] for message in messages if message['toAll'] or observer == seat]
-            self.update_latest_from_console_observation(console, env_idx * self.num_agents + observer)
+            self._player_views[env_idx * self.num_agents + observer].update_from_console_observation(console)
 
     def get_trajectories(self) -> dict[str, list]:
         training_idxs = [i for i in range(self.num_streams) if self._opponent_actors[i] is None]
@@ -807,21 +777,21 @@ class MultiAgentEnv:
                 current_frame = msg['data']['gameData']['currentFrame']
 
                 # Update Internals From Message
-                prev_observation = copy.deepcopy(self._latest_observation[ws_idx])
-                self.update_latest_from_gui_observation(msg['data']['gameData'], ws_idx, turn_idx)
+                prev_observation = copy.deepcopy(self._player_views[ws_idx].latest_observation)
+                self._player_views[ws_idx].update_from_gui_observation(msg['data']['gameData'], turn_idx)
 
                 self.cleanup_acknowledged_actions(ws_idx, current_frame)
                 found_matching_command = self.acknowledged_previous_command(ws_idx, current_frame)
 
                 # Nothing Happened -> Return
                 prev_frame = prev_observation['currentFrame'] if prev_observation is not None else None
-                new_frame = self.latest_observation(ws_idx)['currentFrame']
+                new_frame = self._player_views[ws_idx].ensure_latest_observation()['currentFrame']
                 if prev_frame is not None and prev_frame == new_frame:
                     await self.unlock_processing_event(ws_idx)
                     return
 
                 # Game Ended
-                game_state = self.latest_observation(ws_idx)['gameState']
+                game_state = self._player_views[ws_idx].ensure_latest_observation()['gameState']
                 done = game_state in {'LEADERBOARD', 'SCORE'}
 
                 if done:
@@ -830,14 +800,14 @@ class MultiAgentEnv:
                     return
 
                 # Needs to Act -> Make Action
-                if self.latest_observation(ws_idx)['needToAct'][turn_idx] == 1:
+                if self._player_views[ws_idx].ensure_latest_observation()['needToAct'][turn_idx] == 1:
 
                     # Skip Action if Waiting for ACK
                     if self.is_waiting_for_ack(ws_idx, current_frame):
                         await self.unlock_processing_event(ws_idx)
                         return
 
-                    actor_module_type = self.game_spec.get_actor_module_type(self.latest_observation(ws_idx)['gameState'])
+                    actor_module_type = self.game_spec.get_actor_module_type(self._player_views[ws_idx].ensure_latest_observation()['gameState'])
 
                     if actor_module_type == '':
                         await self.unlock_processing_event(ws_idx)
@@ -848,7 +818,7 @@ class MultiAgentEnv:
 
 
         elif msg['tag'] == 'receiveCommand':
-            self.update_latest_from_console_observation(msg['data'], ws_idx)
+            self._player_views[ws_idx].update_from_console_observation(msg['data'])
 
         elif msg['tag'] == 'commandNACK':
             try:
@@ -873,55 +843,6 @@ class MultiAgentEnv:
                 pass
 
         await self.unlock_processing_event(ws_idx)
-
-    def update_latest_from_gui_observation(self, observation: dict, ws_idx: int, turn_idx: int) -> None:
-        trick: int = round(len(observation['stacks'][0]) / len(observation['turnOrder']))
-        partial_state: dict[str, np.ndarray] = self.game_spec.encode_observation(observation, turn_idx)
-
-        if observation['gameState'].startswith('PLAY_'):
-            self._leader_history[ws_idx][trick] = one_hot_encode(
-                size = GAME_SETTINGS['NUM_PLAYERS'],
-                arr = np.array([observation['turnFirstIdx']]),
-                dtype = np.int8
-            )
-
-            for i, hand in enumerate(observation['hands']):
-                self._play_history[ws_idx][trick][i] = one_hot_encode(
-                    size = GAME_SETTINGS['NUM_CARDS'],
-                    arr = np.array(hand[3]),
-                    dtype = np.int8
-                )
-
-        state = partial_state | {
-            'play_history':     np.roll(self._play_history[ws_idx],     -turn_idx, axis = 1),
-            'leader_history':   np.roll(self._leader_history[ws_idx],   -turn_idx, axis = 1)
-        }
-
-        self._latest_observation[ws_idx] = observation
-        self._latest_state[ws_idx] = state
-
-    def update_latest_from_console_observation(self, observation: list[str], ws_idx: int) -> None:
-        for obs in observation:
-            match: re.Match | None = re.match('Player \\[(.*)\\] played card \\[(.*)\\]', obs)
-            if match:
-                username: str; card: str
-                username, card = match.groups()
-                card_int: int = card_str_to_idx(card)
-
-                if self._latest_observation[ws_idx] is None:
-                    continue
-
-                trick: int = round(len(self.latest_observation(ws_idx)['stacks'][0]) / len(self.latest_observation(ws_idx)['turnOrder']))
-
-                if trick >= self._play_history[ws_idx].shape[0]:
-                    continue
-
-                player_idx: int = self.latest_observation(ws_idx)['turnOrder'].index(username)
-                self._play_history[ws_idx][trick][player_idx] = one_hot_encode(
-                    size = GAME_SETTINGS['NUM_CARDS'],
-                    arr = np.array([card_int]),
-                    dtype = np.int8
-                )
 
     def cleanup_acknowledged_actions(self, ws_idx: int, current_frame: int) -> None:
         self._latest_actions[ws_idx] = [
@@ -954,23 +875,23 @@ class MultiAgentEnv:
         if actor is None:
             actor = self.actor
 
-        inputs = {k: torch.tensor(v, dtype = torch.float32).unsqueeze(0).to(self.device) for k, v in self.latest_state(ws_idx).items()}
-        mask = torch.tensor(np.array([self.game_spec.calculate_action_mask(self.latest_state(ws_idx))])).to(self.device)
+        inputs = {k: torch.tensor(v, dtype = torch.float32).unsqueeze(0).to(self.device) for k, v in self._player_views[ws_idx].ensure_latest_state().items()}
+        mask = torch.tensor(np.array([self.game_spec.calculate_action_mask(self._player_views[ws_idx].ensure_latest_state())])).to(self.device)
 
         actions, log_probs = actor[actor_module_type](inputs, mask)
 
         return actions, log_probs, inputs, mask
 
     async def act(self, action: torch.Tensor, ws_idx: int, turn_idx: int) -> None:
-        if self._latest_observation[ws_idx] is None:
+        if self._player_views[ws_idx].latest_observation is None:
             return
 
-        commands = self.game_spec.action_to_commands(action, self.latest_observation(ws_idx), turn_idx)
+        commands = self.game_spec.action_to_commands(action, self._player_views[ws_idx].ensure_latest_observation(), turn_idx)
 
         ws = self.ws_list[ws_idx]
         assert ws is not None
         for command in commands:
-            observation = self._latest_observation[ws_idx]
+            observation = self._player_views[ws_idx].latest_observation
             self._latest_actions[ws_idx].append({
                 'command': command,
                 'oldFrame': observation['currentFrame'] if observation is not None else -1,
