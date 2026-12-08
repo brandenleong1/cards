@@ -1,5 +1,5 @@
 {
-  "git_head": "a4d6314-dirty",
+  "git_head": "ff3af08",
   "torch": "2.14.1+cu130",
   "numpy": "2.5.4",
   "torch_threads": 1,
