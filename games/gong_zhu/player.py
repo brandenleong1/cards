@@ -257,7 +257,8 @@ class MultiAgentEnv:
                 dummy_state = self.game_spec.get_dummy_state(),
                 dummy_mask = torch.ones(1, GAME_SETTINGS['NUM_CARDS']),
                 device = self.device
-            ))
+            )),
+            max_models = 64
         )
 
         self.training_history: dict[str, list[int | float]] = {}
@@ -513,16 +514,23 @@ class MultiAgentEnv:
                 self.get_observation(env, env_idx, seat)
             self.deal_round(env, env_idx, fresh_game = False)
 
+        # Finish current batch
         total_training = 0
-        while total_training < self.timesteps_per_batch:
-            pending = self.collect_pending_actions(envs)
+        while True:
+            pending = self.collect_pending_actions(envs, deal_new_rounds = total_training < self.timesteps_per_batch)
             if not pending:
                 break
 
             total_training += self.forward_and_act(pending)
 
+            # Only update observation when about to act
             for env_idx, env in enumerate(envs):
-                for seat in range(self.num_agents):
+                if env.game_state() in {'SCORE', 'LEADERBOARD'}:
+                    for seat in range(self.num_agents):
+                        if self._opponent_actors[env_idx * self.num_agents + seat] is None:
+                            self.get_observation(env, env_idx, seat)
+                seat = env.current_seat()
+                if seat >= 0:
                     self.get_observation(env, env_idx, seat)
 
             self._rollout_progressbar.n = min(total_training, self.timesteps_per_batch)
@@ -592,7 +600,7 @@ class MultiAgentEnv:
 
         return list(final_state['scores'])
 
-    def collect_pending_actions(self, envs: list) -> list[tuple[int, Any, int, str]]:
+    def collect_pending_actions(self, envs: list, deal_new_rounds: bool = True) -> list[tuple[int, Any, int, str]]:
         pending: list[tuple[int, Any, int, str]] = []
 
         for env_idx, env in enumerate(envs):
@@ -601,6 +609,8 @@ class MultiAgentEnv:
             if game_state in {'SCORE', 'LEADERBOARD'}:
                 for seat in range(self.num_agents):
                     self.end_episode(env_idx * self.num_agents + seat)
+                if not deal_new_rounds:
+                    continue
                 self.deal_round(env, env_idx, fresh_game = (game_state == 'LEADERBOARD'))
                 game_state = env.game_state()
 

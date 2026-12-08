@@ -236,6 +236,7 @@ class GongZhuView(PlayerView):
                                         ), dtype = np.int8)
         self.latest_observation =       None
         self.latest_state =             None
+        self.cards_played =             0
 
     def update_from_gui_observation(self, observation: dict, turn_idx: int) -> None:
         trick: int = round(len(observation['stacks'][0]) / len(observation['turnOrder']))
@@ -274,7 +275,8 @@ class GongZhuView(PlayerView):
                 if self.latest_observation is None:
                     continue
 
-                trick: int = round(len(self.ensure_latest_observation()['stacks'][0]) / len(self.ensure_latest_observation()['turnOrder']))
+                trick: int = self.cards_played // GAME_SETTINGS['NUM_PLAYERS']
+                self.cards_played += 1
 
                 if trick >= self.play_history.shape[0]:
                     continue
