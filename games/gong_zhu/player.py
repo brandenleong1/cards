@@ -245,6 +245,7 @@ class MultiAgentEnv:
         self.mode: MultiAgentEnv.ModelModes =                                       mode
         self.batch_num: int =                                                       0
         self.save_checkpoint_frequency: int =                                       20
+        self._envs: list[NativeEnv] | None =                                        None
 
         self._is_processing_event: list[bool] =                                     [False              for _ in range(self.num_agents)]
         self._event_queue: list[list[tuple[str | bytes, float]]] =                  [list()             for _ in range(self.num_agents)] # (message, timestamp)
@@ -497,22 +498,25 @@ class MultiAgentEnv:
 
         self._turn_order = [str(seat) for seat in range(self.num_agents)]
 
-        envs = [
-            gong_zhu.Env(GAME_SETTINGS['SETTINGS'])
-            for _ in range(self.num_envs)
-        ]
-
         self._rollout_progressbar = tqdm(
             range(self.timesteps_per_batch),
             dynamic_ncols = True,
             desc = f'Batch {self.batch_num} Rollout (x{self.num_envs})'
         )
 
-        for env_idx, env in enumerate(envs):
-            env.reset(random.getrandbits(32))
-            for seat in range(self.num_agents):
-                self.get_observation(env, env_idx, seat)
-            self.deal_round(env, env_idx, fresh_game = False)
+        if self._envs is None:
+            self._envs = [
+                gong_zhu.Env(GAME_SETTINGS['SETTINGS'])
+                for _ in range(self.num_envs)
+            ]
+
+            for env_idx, env in enumerate(self._envs):
+                env.reset(random.getrandbits(32))
+                for seat in range(self.num_agents):
+                    self.get_observation(env, env_idx, seat)
+                self.deal_round(env, env_idx, fresh_game = False)
+
+        envs = self._envs
 
         # Finish current batch
         total_training = 0
