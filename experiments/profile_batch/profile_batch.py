@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import cProfile
+import gc
 import glob
 import io
 import os
@@ -114,6 +115,12 @@ start = time.perf_counter()
 m.load_opponent_models()
 log(f'first opponent load (reads every checkpoint once): {time.perf_counter() - start:.1f}s')
 
+# Same garbage-collector setup as MultiAgentEnv.train(): no automatic collection (train_post_rollout runs gc.collect()
+# once per batch). With collection on, rollouts here ran much slower than in training
+gc.collect()
+gc.freeze()
+gc.disable()
+
 m.timesteps_per_batch = 1024
 timed_rollout('mixed')                      # warm-up: CUDA init, kernel selection
 m.timesteps_per_batch = args.decisions
@@ -121,15 +128,20 @@ m.timesteps_per_batch = args.decisions
 mixed_time, trajectories = timed_rollout('mixed')
 mixed_steps = dict(steps)
 update_time = timed_update(trajectories)
-latest_time, _ = timed_rollout('latest')
+latest_time, latest_trajectories = timed_rollout('latest')
 latest_steps = dict(steps)
 
-scale = 65536 / args.decisions
-log(f'rollout, mixed pool : {mixed_time:6.1f}s | {mixed_steps["steps"]} steps, {mixed_steps["groups"] / max(1, mixed_steps["steps"]):.1f} forward groups/step, '
+# Rounds in progress finish after the target is reached, so a run collects more than --decisions; scale by what it collected
+def collected(trajectories: dict) -> int:
+    return sum(len(stream) for stream in trajectories['states'])
+
+scale = 65536 / collected(trajectories)
+latest_scale = 65536 / collected(latest_trajectories)
+log(f'rollout, mixed pool : {mixed_time:6.1f}s | {collected(trajectories)} learner decisions, {mixed_steps["steps"]} steps, {mixed_steps["groups"] / max(1, mixed_steps["steps"]):.1f} forward groups/step, '
     f'{mixed_steps["pending"] / max(1, mixed_steps["steps"]):.1f} decisions/step')
-log(f'rollout, one opponent: {latest_time:6.1f}s | {latest_steps["steps"]} steps, {latest_steps["groups"] / max(1, latest_steps["steps"]):.1f} forward groups/step')
+log(f'rollout, one opponent: {latest_time:6.1f}s | {collected(latest_trajectories)} learner decisions, {latest_steps["steps"]} steps, {latest_steps["groups"] / max(1, latest_steps["steps"]):.1f} forward groups/step')
 log(f'update (8 actor passes, 1 critic pass): {update_time:6.1f}s')
-log(f'extrapolated to 65,536 decisions: rollout {mixed_time * scale / 60:.1f} min (one opponent: {latest_time * scale / 60:.1f} min), '
+log(f'per 65,536 learner decisions: rollout {mixed_time * scale / 60:.1f} min (one opponent: {latest_time * latest_scale / 60:.1f} min), '
     f'update {update_time * scale / 60:.1f} min')
 
 m.args.opponent_sampling = 'mixed'
