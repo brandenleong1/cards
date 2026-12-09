@@ -1,11 +1,8 @@
 #include <algorithm>
-#include <array>
 #include <cassert>
-#include <execution>
 #include <iterator>
 #include <optional>
 #include <set>
-#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -227,7 +224,14 @@ std::unordered_set<Card> GameData::getLegalMoves(const size_t turnOrderIdx) cons
     std::unordered_set<Card> playableCards;
     std::unordered_set<Card> shownCards(this->hands[turnOrderIdx].shown.begin(), this->hands[turnOrderIdx].shown.end());
 
-    if (relativeIdx == 0) {
+    if (this->gameState == GameState::SHOW_3 || this->gameState == GameState::SHOW_ALL) {
+        // Showable cards in hand that haven't been shown yet
+        for (const Card& card : this->hands[turnOrderIdx].toPlay) {
+            if (isShowableCard(card.getCardId()) && shownCards.count(card) == 0) {
+                playableCards.insert(card);
+            }
+        }
+    } else if (relativeIdx == 0) {
         std::unordered_map<CardSuit, size_t> cardSuitCounts;
         for (const Card& card : this->hands[turnOrderIdx].toPlay) {
             cardSuitCounts[card.getCardSuit()]++;
@@ -332,14 +336,6 @@ int64_t GameData::getScoreFromCards(const std::vector<Card>& cards) const {
     return score;
 }
 
-namespace {
-
-inline bool isScoringCard(const uint8_t cardId) {
-    return cardId == 11 || (cardId >= 13 && cardId <= 25) || cardId == 36 || cardId == 48;
-}
-
-} // namespace
-
 std::tuple<int8_t, std::vector<Message>> GameData::applyCommand(
     const size_t turnOrderIdx,
     const ParsedCommand& parsedCommand,
@@ -424,10 +420,7 @@ std::tuple<int8_t, std::vector<Message>> GameData::applyCommand(
                 int64_t invalidShowArgIdx = -1;
                 for (size_t i = 0; i < args.size(); i++) {
                     const Card& cardToShow = myHand.toPlay[args[i]];
-                    if (
-                        !isScoringCard(cardToShow.getCardId()) ||
-                        (cardToShow.getCardId() >= 14 && cardToShow.getCardId() <= 25)
-                    ) {
+                    if (!isShowableCard(cardToShow.getCardId())) {
                         invalidShowArgIdx = static_cast<int64_t>(i + 1);
                         break;
                     }

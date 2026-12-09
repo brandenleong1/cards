@@ -63,5 +63,13 @@ public:
     GameData obfuscateGameData(const size_t turnOrderIdx) const;
 };
 
+inline bool isScoringCard(const uint8_t cardId) {
+    return cardId == 11 || (cardId >= 13 && cardId <= 25) || cardId == 36 || cardId == 48;
+}
+
+inline bool isShowableCard(const uint8_t cardId) {
+    return isScoringCard(cardId) && !(cardId >= 14 && cardId <= 25);
+}
+
 } // namespace gong_zhu
 } // namespace cards

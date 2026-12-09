@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import sys
 from typing import Any, Callable, cast
 
@@ -63,4 +64,20 @@ def compile_models(
 
 def get_masked_states(states: dict[str, torch.Tensor], mask: torch.Tensor) -> dict[str, torch.Tensor]:
     return {k: v[mask] for k, v in states.items()}
+
+
+# Inverse concatenation
+def split_buffer(buffer: torch.Tensor, shapes: dict[str, tuple[int, ...]]) -> dict[str, torch.Tensor]:
+    out: dict[str, torch.Tensor] = {}
+    offset = 0
+    for key, shape in shapes.items():
+        size = math.prod(shape)
+        out[key] = buffer[offset:offset + size].view(shape)
+        offset += size
+    return out
+
+
+# Convert a list of scalar tensors all at once
+def to_floats(values: list[torch.Tensor]) -> list[float]:
+    return torch.stack(values).tolist() if values else []
 

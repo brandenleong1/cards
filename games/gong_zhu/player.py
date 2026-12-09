@@ -643,11 +643,18 @@ class MultiAgentEnv:
             actor = self.actor if self._opponent_actors[first_stream] is None else self._opponent_actors[first_stream]
 
             states = [self._player_views[stream].latest_state for stream, env, seat, mt in items]
-            inputs = {k: torch.tensor(np.stack([state[k] for state in states]), dtype = torch.float32) for k in states[0]}
-            masks = torch.tensor(np.stack([self.game_spec.calculate_action_mask(state) for state in states]))
+            arrays = {k: np.stack([state[k] for state in states]) for k in states[0]}
+            arrays['mask'] = np.stack([self.get_action_mask(env, seat) for stream, env, seat, mt in items])
+
+            # One float32 buffer per group -- a single host-to-device copy
+            shapes = {k: array.shape for k, array in arrays.items()}
+            cpu_buffer = torch.from_numpy(np.concatenate([array.reshape(-1) for array in arrays.values()], dtype = np.float32))
+            cpu_tensors = torch_utils.split_buffer(cpu_buffer, shapes)
+            device_tensors = torch_utils.split_buffer(cpu_buffer.to(self.device), shapes)
+            inputs, masks = {k: v for k, v in cpu_tensors.items() if k != 'mask'}, cpu_tensors['mask']
 
             with torch.no_grad():
-                actions, log_probs = actor[module_type]({k: v.to(self.device) for k, v in inputs.items()}, masks.to(self.device))
+                actions, log_probs = actor[module_type]({k: v for k, v in device_tensors.items() if k != 'mask'}, device_tensors['mask'])
 
             actions, log_probs = actions.cpu(), log_probs.cpu()
 
@@ -669,6 +676,11 @@ class MultiAgentEnv:
                     self.apply_command(env, stream // self.num_agents, seat, command)
 
         return recorded
+
+    def get_action_mask(self, env: NativeEnv, seat: int) -> np.ndarray:
+        mask = np.zeros(GAME_SETTINGS['NUM_CARDS'], dtype = np.float32)
+        mask[env.legal_moves(seat)] = 1
+        return mask
 
     def apply_command(self, env: NativeEnv, env_idx: int, seat: int, command: str) -> int:
         status, messages = env.apply_command(seat, command)
@@ -1054,28 +1066,36 @@ class MultiAgentEnv:
                     critic_loss = critic_loss_per_sample.mean()
 
                     if mini_batch_show_mask.any():
-                        show_critic_losses.append(critic_loss_per_sample[mini_batch_show_mask].mean().item())
+                        show_critic_losses.append(critic_loss_per_sample[mini_batch_show_mask].mean().detach())
                     if mini_batch_play_mask.any():
-                        play_critic_losses.append(critic_loss_per_sample[mini_batch_play_mask].mean().item())
+                        play_critic_losses.append(critic_loss_per_sample[mini_batch_play_mask].mean().detach())
 
                     self.critic_optimizer.zero_grad()
                     critic_loss.backward()
                     torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
                     self.critic_optimizer.step()
-                    critic_losses.append(critic_loss.item())
+                    critic_losses.append(critic_loss.detach())
 
-                actor_losses.append(actor_loss.item())
-                entropy_values.append(mini_batch_entropy.item())
+                actor_losses.append(actor_loss.detach())
+                entropy_values.append(mini_batch_entropy.detach())
 
                 with torch.no_grad():
                     kl = (mini_batch_log_probs - mini_batch_log_probs_new).mean()
-                    kl_divergences.append(kl.item())
+                    kl_divergences.append(kl)
 
-                    clip_fraction = ((ratios - 1.0).abs() > self.clip_epsilon).float().mean().item()
+                    clip_fraction = ((ratios - 1.0).abs() > self.clip_epsilon).float().mean()
                     clip_fractions.append(clip_fraction)
 
                 # Yield to event loop to keep websocket alive
                 await asyncio.sleep(0)
+
+        actor_losses =          torch_utils.to_floats(actor_losses)
+        critic_losses =         torch_utils.to_floats(critic_losses)
+        show_critic_losses =    torch_utils.to_floats(show_critic_losses)
+        play_critic_losses =    torch_utils.to_floats(play_critic_losses)
+        kl_divergences =        torch_utils.to_floats(kl_divergences)
+        entropy_values =        torch_utils.to_floats(entropy_values)
+        clip_fractions =        torch_utils.to_floats(clip_fractions)
 
         all_episode_rewards = [rewards.sum() for stream in trajectories['rewards'] for rewards in stream]
 

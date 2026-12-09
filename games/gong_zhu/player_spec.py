@@ -10,7 +10,7 @@ import torch
 
 from typing import Any
 
-from cards.rl.encoding import one_hot_encode
+from cards.rl.encoding import rotate_seats
 from cards.rl.game_spec import GameSpec, PlayerView
 from cards.deck import card_str_to_idx
 
@@ -24,6 +24,9 @@ SERIALIZE_STATE_ORDER = {
     'state': ('game_state', 'hand', 'scores', 'current_trick', 'collected_cards', 'exposed'),
     'history': ('play_history', 'leader_history')
 }
+
+PLAYED_CARD_PATTERN = re.compile('Player \\[(.*)\\] played card \\[(.*)\\]')
+
 
 class GameStates(enum.Enum):
     SHOW_3 =        0
@@ -74,33 +77,30 @@ class GongZhuSpec(GameSpec):
         return state, play_history, leader_history
 
     def encode_observation(self, observation: dict, turn_idx: int) -> dict[str, np.ndarray]:
-        game_state: np.ndarray = one_hot_encode(
-            size = len(GameStates),
-            arr = np.array([GameStates[observation['gameState']].value]),
-            dtype = np.float32
-        )
+        game_state: np.ndarray = np.zeros(len(GameStates), dtype = np.float32)
+        game_state[GameStates[observation['gameState']].value] = 1
 
-        hand: np.ndarray = one_hot_encode(
-            size = 52,
-            arr = np.array(observation['hands'][turn_idx][0]),
-            dtype = np.float32
-        )
+        hand: np.ndarray = np.zeros(52, dtype = np.float32)
+        hand[observation['hands'][turn_idx][0]] = 1
 
         scores: np.ndarray = np.array(observation['scores'], dtype = np.float32)[:, 1]
 
-        current_trick: np.ndarray = np.array([one_hot_encode(
-            size = GAME_SETTINGS['NUM_CARDS'],
-            arr = np.array(hand[3]),
-            dtype = np.float32
-        ) for hand in observation['hands']])
+        current_trick: np.ndarray = np.zeros((
+            len(observation['hands']),
+            GAME_SETTINGS['NUM_CARDS']
+        ), dtype = np.float32)
+        collected_cards: np.ndarray = np.zeros((
+            len(observation['hands']),
+            GAME_SETTINGS['NUM_CARDS']
+        ), dtype = np.float32)
+        for i, _hand in enumerate(observation['hands']):
+            current_trick[i, _hand[3]] = 1
+            collected_cards[i, _hand[2]] = 1
 
-        collected_cards: np.ndarray = np.array([one_hot_encode(
-            size = GAME_SETTINGS['NUM_CARDS'],
-            arr = np.array(hand[2]),
-            dtype = np.float32
-        ) for hand in observation['hands']])
-
-        exposed: np.ndarray = np.ones((GAME_SETTINGS['NUM_PLAYERS'], GAME_SETTINGS['NUM_CARDS']), dtype = np.float32)
+        exposed: np.ndarray = np.ones((
+            GAME_SETTINGS['NUM_PLAYERS'],
+            GAME_SETTINGS['NUM_CARDS']
+        ), dtype = np.float32)
         values: dict[int, int] = {shown_card: value for shown_card, value in observation['stacks'][1]}
         for i, _hand in enumerate(observation['hands']):
             for card in _hand[1]:
@@ -110,10 +110,10 @@ class GongZhuSpec(GameSpec):
         return {
             'game_state':       game_state,
             'hand':             hand,
-            'scores':           np.roll(scores,             -turn_idx, axis = 0),
-            'current_trick':    np.roll(current_trick,      -turn_idx, axis = 0),
-            'collected_cards':  np.roll(collected_cards,    -turn_idx, axis = 0),
-            'exposed':          np.roll(exposed,            -turn_idx, axis = 0)
+            'scores':           rotate_seats(scores,            turn_idx),
+            'current_trick':    rotate_seats(current_trick,     turn_idx),
+            'collected_cards':  rotate_seats(collected_cards,   turn_idx),
+            'exposed':          rotate_seats(exposed,           turn_idx)
         }
 
     def get_actor_module_type(self, game_state: str) -> str:
@@ -127,7 +127,7 @@ class GongZhuSpec(GameSpec):
     def calculate_action_mask(self, state: dict[str, np.ndarray]) -> np.ndarray:
         legal_cards = set()
 
-        game_state = [game_state.name for game_state in GameStates if game_state.value == np.argmax(state['game_state']).item()][0]
+        game_state = GameStates(np.argmax(state['game_state']).item()).name
 
         if game_state in {'SHOW_3', 'SHOW_ALL'}:
             exposed = np.any(state['exposed'] > 1, axis = 0)
@@ -186,9 +186,9 @@ class GongZhuSpec(GameSpec):
         game_state = observation['gameState']
 
         if game_state.startswith('SHOW') or game_state.startswith('PLAY'):
-            cards_to_play = torch.nonzero(action, as_tuple = True)[0].tolist()
-            cards_to_play_idxs = np.where(np.isin(observation['hands'][turn_idx][0], cards_to_play))[0].tolist()
-            if game_state.startswith('PLAY') or torch.sum(action).item() != 0:
+            cards_to_play = set(torch.nonzero(action, as_tuple = True)[0].tolist())
+            cards_to_play_idxs = [i for i, card in enumerate(observation['hands'][turn_idx][0]) if card in cards_to_play]
+            if game_state.startswith('PLAY') or len(cards_to_play) != 0:
                 commands.append('PLAY ' + ' '.join(str(e) for e in cards_to_play_idxs))
             if game_state.startswith('SHOW'):
                 commands.append('PASS')
@@ -243,22 +243,16 @@ class GongZhuView(PlayerView):
         partial_state: dict[str, np.ndarray] = self.game_spec.encode_observation(observation, turn_idx)
 
         if observation['gameState'].startswith('PLAY_'):
-            self.leader_history[trick] = one_hot_encode(
-                size = GAME_SETTINGS['NUM_PLAYERS'],
-                arr = np.array([observation['turnFirstIdx']]),
-                dtype = np.int8
-            )
+            self.leader_history[trick] = 0
+            self.leader_history[trick, observation['turnFirstIdx']] = 1
 
             for i, hand in enumerate(observation['hands']):
-                self.play_history[trick][i] = one_hot_encode(
-                    size = GAME_SETTINGS['NUM_CARDS'],
-                    arr = np.array(hand[3]),
-                    dtype = np.int8
-                )
+                self.play_history[trick, i] = 0
+                self.play_history[trick, i, hand[3]] = 1
 
         state = partial_state | {
-            'play_history':     np.roll(self.play_history,      -turn_idx, axis = 1),
-            'leader_history':   np.roll(self.leader_history,    -turn_idx, axis = 1)
+            'play_history':     rotate_seats(self.play_history,     turn_idx, axis = 1),
+            'leader_history':   rotate_seats(self.leader_history,   turn_idx, axis = 1)
         }
 
         self.latest_observation = observation
@@ -266,7 +260,7 @@ class GongZhuView(PlayerView):
 
     def update_from_console_observation(self, lines: list[str]) -> None:
         for line in lines:
-            match: re.Match | None = re.match('Player \\[(.*)\\] played card \\[(.*)\\]', line)
+            match: re.Match | None = PLAYED_CARD_PATTERN.match(line)
             if match:
                 username: str; card: str
                 username, card = match.groups()
@@ -282,9 +276,6 @@ class GongZhuView(PlayerView):
                     continue
 
                 player_idx: int = self.ensure_latest_observation()['turnOrder'].index(username)
-                self.play_history[trick][player_idx] = one_hot_encode(
-                    size = GAME_SETTINGS['NUM_CARDS'],
-                    arr = np.array([card_int]),
-                    dtype = np.int8
-                )
+                self.play_history[trick, player_idx] = 0
+                self.play_history[trick, player_idx, card_int] = 1
 
