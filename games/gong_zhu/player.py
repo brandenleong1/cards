@@ -278,6 +278,7 @@ class MultiAgentEnv:
         self.train_total_batches: int =             0
 
         self.eval_games_per_match: int =            20
+        self.eval_matches_per_ci_table: int =       10
 
 
     def _init_hyperparameters(self) -> None:
@@ -501,7 +502,7 @@ class MultiAgentEnv:
         self._rollout_progressbar = tqdm(
             range(self.timesteps_per_batch),
             dynamic_ncols = True,
-            desc = f'Batch {self.batch_num} Rollout (x{self.num_envs})'
+            desc = f'Batch {self.batch_num} Rollout (x{self.num_envs}): '
         )
 
         if self._envs is None:
@@ -1260,6 +1261,12 @@ class MultiAgentEnv:
         self.reset()
         self._turn_order = [str(seat) for seat in range(self.num_agents)]
 
+        progressbar = tqdm(
+            total = self.eval_matches_per_ci_table * self.eval_games_per_match * self.num_agents,
+            dynamic_ncols = True,
+            desc = f'Evaluating: '
+        )
+
         # Eval Loop
         while True:
             # Load Matchup
@@ -1290,6 +1297,7 @@ class MultiAgentEnv:
                     self.load_models(rotated_models)
 
                     rotation_scores = self.play_eval_game(set_seed)
+                    progressbar.update(1)
 
                     full_set_models.append(rotated_models)
                     full_set_scores.append(rotation_scores)
@@ -1298,6 +1306,7 @@ class MultiAgentEnv:
                         set_scores[model] += score
 
                 rating_system.record_set(set_seed, full_set_models, full_set_scores)
+                progressbar.set_postfix(total_sets = len(rating_system.sets))
 
                 agg_paths = sorted(list(set(set_models)))
 
@@ -1313,9 +1322,15 @@ class MultiAgentEnv:
 
             # Matchup Complete
             total_matches += 1
+            with_intervals = (total_matches % self.eval_matches_per_ci_table == 0)
+            leaderboard = rating_system.get_leaderboard(model_paths, with_intervals = with_intervals)
 
             with open(log_path, 'a') as f:
-                print(rating_system.get_leaderboard(model_paths, with_intervals = (total_matches % 10 == 0)), file = f)
+                print(leaderboard, file = f)
+
+            if with_intervals:
+                progressbar.write(leaderboard)
+                progressbar.reset()
 
 def crash_on_exception(loop: asyncio.AbstractEventLoop, context: dict) -> None:
     print('=' * 80, flush = True, file = sys.stderr)
