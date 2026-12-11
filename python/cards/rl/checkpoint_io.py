@@ -124,7 +124,7 @@ def load_checkpoint(source: str | IO[bytes], device: torch.device) -> dict[str, 
 
 def load_actor(
     source: str | IO[bytes],
-    create_new_actor: Callable[[], torch.nn.ModuleDict],
+    create_new_actor: Callable[[dict[str, Any]], torch.nn.ModuleDict],
     dummy_state: dict[str, torch.Tensor],
     dummy_mask: torch.Tensor,
     device: torch.device
@@ -133,7 +133,7 @@ def load_actor(
     checkpoint = load_checkpoint(source, device)
 
     with torch.random.fork_rng(devices = []):
-        actor = create_new_actor()
+        actor = create_new_actor(checkpoint)
         materialize(actor, dummy_state, dummy_mask)
 
     actor.load_state_dict(checkpoint['actor_state_dict'])

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import enum
 import itertools as it
 import math
@@ -24,6 +25,34 @@ SERIALIZE_STATE_ORDER = {
     'state': ('game_state', 'hand', 'scores', 'current_trick', 'collected_cards', 'exposed'),
     'history': ('play_history', 'leader_history')
 }
+
+@dataclasses.dataclass(frozen = True)
+class NetworkConfig:
+    network_dims:           tuple[int, ...]     # followed by the output layer
+    state_encoder_dims:     tuple[int, ...]
+    history_hidden_dim:     int
+    history_num_layers:     int
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+    @staticmethod
+    def from_checkpoint(checkpoint: dict[str, Any], key: str, default: NetworkConfig) -> NetworkConfig:
+        return NetworkConfig(**checkpoint[key]) if key in checkpoint else default
+
+ACTOR_CONFIG = NetworkConfig(
+    network_dims =          (1024, 512, 256, 128),
+    state_encoder_dims =    (1024, 512, 256),
+    history_hidden_dim =    256,
+    history_num_layers =    2
+)
+
+CRITIC_CONFIG = NetworkConfig(
+    network_dims =          (2048, 1024, 512, 256, 128),
+    state_encoder_dims =    (1028, 512, 256),           # 1024 intended; kept so existing checkpoints load (fix in model7)
+    history_hidden_dim =    256,
+    history_num_layers =    2
+)
 
 PLAYED_CARD_PATTERN = re.compile('Player \\[(.*)\\] played card \\[(.*)\\]')
 
