@@ -22,7 +22,7 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 from cards.rl.eval.rating_system import RatingSystem
 from cards.rl.eval.results import RunInfo
@@ -252,13 +252,11 @@ class MultiAgentEnv:
 
 
         self.actor_registry: checkpoint_io.ModelRegistry[ActorDict] = checkpoint_io.ModelRegistry(
-            loader = lambda source : cast(ActorDict, checkpoint_io.load_actor(
-                source = source,
-                create_new_actor = lambda checkpoint : self.create_actor(NetworkConfig.from_checkpoint(checkpoint, 'actor_config', ACTOR_CONFIG)),
-                dummy_state = self.game_spec.get_dummy_state(),
-                dummy_mask = torch.ones(1, GAME_SETTINGS['NUM_CARDS']),
-                device = self.device
-            )),
+            loader = lambda source : self.load_actor(source, torch.float32),
+            max_models = 64
+        )
+        self.opponent_registry: checkpoint_io.ModelRegistry[ActorDict] = checkpoint_io.ModelRegistry(
+            loader = lambda source : self.load_actor(source, torch.float16 if self.device.type == 'cuda' else torch.float32),
             max_models = 64
         )
 
@@ -399,6 +397,16 @@ class MultiAgentEnv:
         self.training_history = checkpoint['training_history']
         print(f'Loaded checkpoint from [{os.path.abspath(path)}] (at batch {self.batch_num})')
 
+    def load_actor(self, source: IO[bytes], dtype: torch.dtype) -> ActorDict:
+        actor = checkpoint_io.load_actor(
+            source = source,
+            create_new_actor = lambda checkpoint : self.create_actor(NetworkConfig.from_checkpoint(checkpoint, 'actor_config', ACTOR_CONFIG)),
+            dummy_state = self.game_spec.get_dummy_state(),
+            dummy_mask = torch.ones(1, GAME_SETTINGS['NUM_CARDS']),
+            device = self.device
+        )
+        return cast(ActorDict, actor.to(dtype))
+
     def load_actor_from_checkpoint(self, model_path: str) -> ActorDict:
         return self.actor_registry.get_model(model_path)
 
@@ -455,7 +463,7 @@ class MultiAgentEnv:
                     self._opponent_actors[stream] = None
                     continue
                 path = np.random.choice(model_paths, p = weights)
-                self._opponent_actors[stream] = self.actor_registry.get_model(path)
+                self._opponent_actors[stream] = self.opponent_registry.get_model(path)
                 selected_counts[path] = selected_counts.get(path, 0) + 1
 
         log_lines = [f'Selected model [{path}] as opponent (x{selected_counts[path]})' for path in model_paths if path in selected_counts.keys()]
@@ -675,10 +683,8 @@ class MultiAgentEnv:
             device_tensors = torch_utils.split_buffer(cpu_buffer.to(self.device), shapes)
             inputs, masks = {k: v for k, v in cpu_tensors.items() if k != 'mask'}, cpu_tensors['mask']
 
-            with torch.no_grad():
-                actions, log_probs = actor[module_type]({k: v for k, v in device_tensors.items() if k != 'mask'}, device_tensors['mask'])
-
-            actions, log_probs = actions.cpu(), log_probs.cpu()
+            actions, log_probs = self.actor_forward(actor, module_type, {k: v for k, v in device_tensors.items() if k != 'mask'}, device_tensors['mask'])
+            actions, log_probs = actions.float().cpu(), log_probs.float().cpu()
 
             for i, (stream, env, seat, mt) in enumerate(items):
                 if self._opponent_actors[stream] is None:
@@ -698,6 +704,11 @@ class MultiAgentEnv:
                     self.apply_command(env, stream // self.num_agents, seat, command)
 
         return recorded
+
+    def actor_forward(self, actor: ActorDict, module_type: str, inputs: dict[str, torch.Tensor], mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        half = next(actor.parameters()).dtype == torch.float16
+        with torch.no_grad(), torch.autocast(device_type = self.device.type, dtype = torch.float16, enabled = half):
+            return actor[module_type](inputs, mask)
 
     def get_action_mask(self, env: NativeEnv, seat: int) -> np.ndarray:
         mask = np.zeros(GAME_SETTINGS['NUM_CARDS'], dtype = np.float32)

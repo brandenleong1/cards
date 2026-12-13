@@ -17,7 +17,7 @@ class Defaults:
     n_workers: int =                1
     timesteps_per_batch: int =      2 ** 16
     compile: bool =                 False
-    opponent_sampling: str =        'latest'
+    opponent_sampling: str =        'mixed'
     actor_lr: float =               2e-5
     critic_lr: float =              3e-4
     entropy_coef: float =           0.01
