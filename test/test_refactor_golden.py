@@ -49,7 +49,7 @@ SOURCE_CHECKPOINTS = {
 G2_SEEDS = [11, 22, 33]
 G2_SEATING = ['a', 'b', 'c', 'd']
 G3_SEED = 1234
-G3_ARGS = ['--n-workers', '2', '--timesteps-per-batch', '1024', '--opponent-sampling', 'mixed']
+G3_ARGS = ['--n-workers', '2', '--timesteps-per-batch', '1024', '--opponent-sampling', 'mixed', '--actor-lr', '2e-5']
 G3_LEARNER = 'd'
 G3_OPPONENTS = ['a', 'b']
 G4_SEED = 44
@@ -76,6 +76,11 @@ import torch
 
 def adapter_import() -> Any:
     sys.path.insert(0, str(ROOT / 'games' / 'gong_zhu'))
+    # The fixtures are model3-era checkpoints: keep the network sizes and actor lr they were recorded with (model7 made
+    # the production actor x2 wide, fixed the critic's 1028 -> 1024 and lowered the actor lr to 1e-5)
+    import player_spec
+    player_spec.ACTOR_CONFIG = player_spec.NetworkConfig((1024, 512, 256, 128), (1024, 512, 256), 256, 2)
+    player_spec.CRITIC_CONFIG = player_spec.NetworkConfig((2048, 1024, 512, 256, 128), (1028, 512, 256), 256, 2)
     import player
     return player
 
@@ -168,7 +173,7 @@ def adapter_infer_client(P: Any, ckpt: Path) -> tuple[Any, Callable[[dict], Any]
 
 def adapter_infer_tracker_state(client: Any) -> dict[str, np.ndarray] | None:
     env, _ = client
-    return env._latest_state[0]                         # None between rounds (reset on SCORE)
+    return env._player_views[0].latest_state            # None between rounds (reset on SCORE)
 
 
 def adapter_infer_sent(client: Any) -> list[Any]:
