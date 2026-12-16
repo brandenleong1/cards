@@ -36,20 +36,38 @@ class NetworkConfig:
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
 
+    # network: 'actor' or 'critic'. Checkpoints saved before sizes were stored get them from their weight shapes
     @staticmethod
-    def from_checkpoint(checkpoint: dict[str, Any], key: str, default: NetworkConfig) -> NetworkConfig:
-        return NetworkConfig(**checkpoint[key]) if key in checkpoint else default
+    def from_checkpoint(checkpoint: dict[str, Any], network: str) -> NetworkConfig:
+        if f'{network}_config' in checkpoint:
+            return NetworkConfig(**checkpoint[f'{network}_config'])
+        return NetworkConfig.from_state_dict(checkpoint[f'{network}_state_dict'], prefix = 'PLAY.' if network == 'actor' else '')
+
+    @staticmethod
+    def from_state_dict(state_dict: dict[str, torch.Tensor], prefix: str) -> NetworkConfig:
+        def linear_out_dims(module: str) -> list[int]:
+            weights = {int(key.split('.')[-2]): value for key, value in state_dict.items()
+                       if key.startswith(f'{prefix}{module}.') and key.endswith('.weight') and value.dim() == 2}
+            return [weights[index].shape[0] for index in sorted(weights)]
+
+        gru_layers = [value for key, value in state_dict.items() if key.startswith(f'{prefix}history_encoder.gru.weight_hh_l')]
+        return NetworkConfig(
+            network_dims =          tuple(linear_out_dims('network')[:-1]),     # the last linear layer is the output
+            state_encoder_dims =    tuple(linear_out_dims('state_encoder')),
+            history_hidden_dim =    gru_layers[0].shape[1],
+            history_num_layers =    len(gru_layers)
+        )
 
 ACTOR_CONFIG = NetworkConfig(
-    network_dims =          (1024, 512, 256, 128),
-    state_encoder_dims =    (1024, 512, 256),
-    history_hidden_dim =    256,
+    network_dims =          (2048, 1024, 512, 256),
+    state_encoder_dims =    (2048, 1024, 512),
+    history_hidden_dim =    512,
     history_num_layers =    2
 )
 
 CRITIC_CONFIG = NetworkConfig(
     network_dims =          (2048, 1024, 512, 256, 128),
-    state_encoder_dims =    (1028, 512, 256),           # 1024 intended; kept so existing checkpoints load (fix in model7)
+    state_encoder_dims =    (1024, 512, 256),
     history_hidden_dim =    256,
     history_num_layers =    2
 )

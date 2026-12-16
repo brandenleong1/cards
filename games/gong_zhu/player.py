@@ -386,10 +386,10 @@ class MultiAgentEnv:
     def load_checkpoint(self, path: str) -> None:
         checkpoint = checkpoint_io.load_checkpoint(path, self.device)
 
-        for key, config in (('actor_config', ACTOR_CONFIG), ('critic_config', CRITIC_CONFIG)):
-            saved_config = NetworkConfig.from_checkpoint(checkpoint, key, config)
+        for network, config in (('actor', ACTOR_CONFIG), ('critic', CRITIC_CONFIG)):
+            saved_config = NetworkConfig.from_checkpoint(checkpoint, network)
             if saved_config != config:
-                raise ValueError(f'Checkpoint [{path}] has {key} {saved_config}, but this code builds {config}')
+                raise ValueError(f'Checkpoint [{path}] has {network} sizes {saved_config}, but this code builds {config}')
 
         self.batch_num = checkpoint['batch_num']
         torch_utils.unwrap(self.actor).load_state_dict(checkpoint['actor_state_dict'])
@@ -400,7 +400,7 @@ class MultiAgentEnv:
     def load_actor(self, source: IO[bytes], dtype: torch.dtype) -> ActorDict:
         actor = checkpoint_io.load_actor(
             source = source,
-            create_new_actor = lambda checkpoint : self.create_actor(NetworkConfig.from_checkpoint(checkpoint, 'actor_config', ACTOR_CONFIG)),
+            create_new_actor = lambda checkpoint : self.create_actor(NetworkConfig.from_checkpoint(checkpoint, 'actor')),
             dummy_state = self.game_spec.get_dummy_state(),
             dummy_mask = torch.ones(1, GAME_SETTINGS['NUM_CARDS']),
             device = self.device
