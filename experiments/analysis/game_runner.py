@@ -37,8 +37,10 @@ def eval_env(device: str = 'cpu', threads: int = 2) -> Any:
     return P.MultiAgentEnv(args = argparse.Namespace(device = device, model_dir = '.'), mode = P.MultiAgentEnv.ModelModes.eval)
 
 
-def play_round(m: Any, seat_paths: list[str], seed: int, on_decision: Callable[..., None] | None = None) -> dict[str, Any]:
+def play_round(m: Any, seat_paths: list[str], seed: int, on_decision: Callable[..., None] | None = None,
+               override: Callable[..., torch.Tensor] | None = None) -> dict[str, Any]:
     # on_decision(env, seat, game_state, module_type, actions, inputs, mask) is called before each move is applied
+    # override(env, seat, game_state, module_type, actions, mask) may return different actions to apply instead
     m.num_envs = 1
     m.reset()
     m._turn_order = [str(seat) for seat in range(m.num_agents)]
@@ -82,6 +84,8 @@ def play_round(m: Any, seat_paths: list[str], seed: int, on_decision: Callable[.
 
         if on_decision is not None:
             on_decision(env, seat, game_state, module_type, actions, inputs, mask)
+        if override is not None:
+            actions = override(env, seat, game_state, module_type, actions, mask)
 
         for command in m.game_spec.action_to_commands(actions[0], m._player_views[seat].ensure_latest_observation(), seat):
             m.apply_command(env, 0, seat, command)
