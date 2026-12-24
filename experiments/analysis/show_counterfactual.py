@@ -5,8 +5,11 @@ with only that seat's show decision for that card flipped, and compares the seat
   it didn't show it    -> replay where it shows it at its first chance
 
 Everything else (deal, other seats, the rest of its own play) is the models' normal deterministic play, so the
-difference is the full effect of that one decision. delta = actual score - flipped score: positive means the model's
-own choice was the better one; a negative mean for "showed" means it shows that card too often (and vice versa).
+difference is the full effect of that one decision. Two deltas, actual - flipped, both positive when the model's own
+choice was the better one:
+  own:      the seat's own score
+  relative: its score minus the mean of the other three (what training rewards and what the eval ratings compare)
+A negative mean for "showed" means it shows that card too often (and vice versa).
 CPU is fine.
 
 Usage: python experiments/analysis/show_counterfactual.py --models A.pt B.pt C.pt D.pt --sets 300 [--out results.txt]
@@ -49,9 +52,14 @@ def flip_show(flip_seat: int, card: int, showed: bool):
     return override
 
 
+def relative(scores: list[float], seat: int) -> float:
+    return scores[seat] - sum(s for i, s in enumerate(scores) if i != seat) / 3
+
+
 m = eval_env(args.device, args.threads)
 rng = random.Random(args.seed)
-deltas: dict[tuple, list[float]] = collections.defaultdict(list)     # (model, card, choice) -> [delta]
+deltas: dict[tuple, list[float]] = collections.defaultdict(list)     # (model, card, choice) -> [own delta]
+rel_deltas: dict[tuple, list[float]] = collections.defaultdict(list)  # (model, card, choice) -> [relative delta]
 actual_scores: dict[tuple, list[float]] = collections.defaultdict(list)
 start = time.time()
 replays = 0
@@ -71,6 +79,7 @@ for set_idx in range(args.sets):
                 replays += 1
                 key = (model_name(path), card_name(card), choice)
                 deltas[key].append(base['scores'][seat] - flipped['scores'][seat])
+                rel_deltas[key].append(relative(base['scores'], seat) - relative(flipped['scores'], seat))
                 actual_scores[key].append(base['scores'][seat])
     if (set_idx + 1) % 25 == 0:
         print(f'  {set_idx + 1} / {args.sets} sets, {replays} flipped replays ({time.time() - start:.0f}s)', flush = True)
@@ -85,12 +94,14 @@ def mean_ci(values: list[float]) -> str:
 
 lines = [f'=== show counterfactual | {args.sets} sets x 4 rotations | seed {args.seed} | {replays} flipped replays | '
          f'models: {", ".join(model_name(p) for p in args.models)}',
-         f'{"model":>16s} {"card":>4s} {"actual choice":>13s} {"rounds":>6s} | {"actual score":>15s} | {"delta = actual - flipped":>24s}']
+         f'{"model":>16s} {"card":>4s} {"actual choice":>13s} {"rounds":>6s} | {"actual score":>15s} | {"own delta":>15s} | {"relative delta":>15s}']
 for key in sorted(deltas, key = lambda k: (k[0], SPECIALS.index(next(c for c in SPECIALS if card_name(c) == k[1])), k[2])):
     name, card, choice = key
-    lines.append(f'{name:>16s} {card:>4s} {choice:>13s} {len(deltas[key]):6d} | {mean_ci(actual_scores[key]):>15s} | {mean_ci(deltas[key]):>24s}')
-lines.append('(delta > 0: the model\'s own show decision scored better than the flipped one for that seat. Flipped = never show it '
-             'if it showed, show it at the first chance if it didn\'t; the rest of the round is played normally)')
+    lines.append(f'{name:>16s} {card:>4s} {choice:>13s} {len(deltas[key]):6d} | {mean_ci(actual_scores[key]):>15s} | '
+                 f'{mean_ci(deltas[key]):>15s} | {mean_ci(rel_deltas[key]):>15s}')
+lines.append('(delta > 0: the model\'s own show decision did better than the flipped one; relative = own score minus the other '
+             'three\'s mean. Flipped = never show it if it showed, show it at the first chance if it didn\'t; the rest of the round '
+             'is played normally)')
 lines.append(f'{time.time() - start:.0f}s')
 
 report = '\n'.join(lines)

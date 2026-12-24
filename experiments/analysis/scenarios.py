@@ -20,7 +20,7 @@ import time
 
 import torch
 
-from game_runner import A_HEARTS, Q_SPADES, card_name, eval_env, model_name, play_round
+from game_runner import A_HEARTS, HEARTS, J_DIAMONDS, Q_SPADES, TEN_CLUBS, card_name, eval_env, model_name, play_round
 
 A_SPADES, K_SPADES = 0, 12
 
@@ -40,6 +40,16 @@ captured_logits: list[torch.Tensor] = []
 for path in set(args.models):
     m.load_actor_from_checkpoint(path)['PLAY'].network.register_forward_hook(
         lambda module, inputs, output: captured_logits.append(output.detach()))
+
+
+def card_kind(card: int) -> str:
+    if card in (Q_SPADES, A_HEARTS, J_DIAMONDS, TEN_CLUBS):
+        return card_name(card)
+    if card in HEARTS:
+        return 'other ♥'
+    if card // 13 == 0 and strength(card) >= strength(12):
+        return 'K♠/A♠'
+    return 'other'
 
 
 def strength(card: int) -> int:
@@ -69,14 +79,18 @@ def scenario_of(obs: dict, seat: int) -> tuple[str, int] | None:
 
 
 stats: dict[tuple, list[tuple[bool, float]]] = collections.defaultdict(list)    # (model, scenario) -> [(right, prob)]
+# Pig dump when void, when the model didn't dump it: what it played instead, and whether it took Q♠ itself later
+missed_pig: dict[str, list[tuple[str, bool]]] = collections.defaultdict(list)
 start = time.time()
 rng = random.Random(args.seed)
 for set_idx in range(args.sets):
     deal_seed = rng.getrandbits(32)
     for rotation in range(4):
         seat_paths = [args.models[(i + rotation) % 4] for i in range(4)]
+        missed_this_round: list[tuple[int, str]] = []
 
-        def on_decision(env, seat, game_state, module_type, actions, inputs, mask, seat_paths = seat_paths):
+        def on_decision(env, seat, game_state, module_type, actions, inputs, mask, seat_paths = seat_paths,
+                        missed_this_round = missed_this_round):
             if module_type != 'PLAY':
                 captured_logits.clear()
                 return
@@ -91,8 +105,12 @@ for set_idx in range(args.sets):
             probs = torch.softmax(logits.masked_fill(mask[0] == 0, float('-inf')), dim = -1)
             chosen = int(torch.argmax(actions[0]).item())
             stats[(model_name(seat_paths[seat]), scenario)].append((chosen == right_card, probs[right_card].item()))
+            if scenario == 'pig dump, void' and chosen != right_card:
+                missed_this_round.append((seat, card_kind(chosen)))
 
-        play_round(m, seat_paths, deal_seed, on_decision)
+        result = play_round(m, seat_paths, deal_seed, on_decision)
+        for seat, kind in missed_this_round:
+            missed_pig[model_name(seat_paths[seat])].append((kind, Q_SPADES in result['captured'][seat]))
     if (set_idx + 1) % 25 == 0:
         print(f'  {set_idx + 1} / {args.sets} sets ({time.time() - start:.0f}s)', flush = True)
 
@@ -109,6 +127,13 @@ for name in sorted({k[0] for k in stats}):
         else:
             cells.append(f'{0:5d} {"-":>7s} {"-":>13s}')
     lines.append(f'{name:>16s} | ' + ' | '.join(cells))
+lines.append('')
+lines.append('pig dump, void, when it played something else instead: what it played, and how often it took Q♠ itself later that round')
+for name in sorted(missed_pig):
+    rows = missed_pig[name]
+    kinds = collections.Counter(kind for kind, _ in rows)
+    lines.append(f'{name:>16s}: n {len(rows):4d} | took Q♠ later {100 * sum(t for _, t in rows) / len(rows):5.1f}% | played '
+                 + ', '.join(f'{kind} {100 * count / len(rows):.0f}%' for kind, count in kinds.most_common()))
 lines.append(f'(right: share of matching decisions where the model played {card_name(Q_SPADES)} / {card_name(Q_SPADES)} / '
              f'{card_name(A_HEARTS)} / {card_name(K_SPADES)}; mean p(right): the probability it gave that card) | {time.time() - start:.0f}s')
 
