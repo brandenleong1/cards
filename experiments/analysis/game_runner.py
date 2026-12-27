@@ -13,6 +13,7 @@ import player as P    # noqa: E402
 SUITS = '♠♥♦♣'
 RANKS = 'A 2 3 4 5 6 7 8 9 10 J Q K'.split()
 Q_SPADES, A_HEARTS, J_DIAMONDS, TEN_CLUBS = 11, 13, 36, 48
+A_SPADES, K_SPADES = 0, 12
 HEARTS = set(range(13, 26))
 
 
@@ -24,6 +25,32 @@ def hand_text(cards: list[int]) -> str:
     # By suit, low to high with the ace high
     by_suit = {suit: sorted((c for c in cards if c // 13 == suit), key = lambda c: (c % 13 - 1) % 13) for suit in range(4)}
     return '  '.join(SUITS[suit] + ' ' + ' '.join(RANKS[c % 13] for c in by_suit[suit]) for suit in range(4) if by_suit[suit])
+
+
+def strength(card: int) -> int:
+    return (card % 13 - 1) % 13     # 2 lowest ... A highest
+
+
+def scenario_of(obs: dict, seat: int) -> tuple[str, int] | None:
+    hands = obs['hands']
+    lead_seat = obs['turnFirstIdx']
+    if lead_seat == seat or not hands[lead_seat][3]:
+        return None
+    led_suit = hands[lead_seat][3][0] // 13
+    hand = set(hands[seat][0])
+    on_trick = [hands[s][3][0] for s in range(4) if hands[s][3]]
+    winning = max((c for c in on_trick if c // 13 == led_suit), key = strength)
+    void = not any(c // 13 == led_suit for c in hand)
+
+    if Q_SPADES in hand and void and led_suit != 0:
+        return 'pig dump, void', Q_SPADES
+    if Q_SPADES in hand and led_suit == 0 and winning in (A_SPADES, K_SPADES):
+        return 'pig dump, covered', Q_SPADES
+    if A_HEARTS in hand and Q_SPADES not in hand and void and led_suit != 1:
+        return 'A♥ dump, void', A_HEARTS
+    if K_SPADES in hand and Q_SPADES not in hand and led_suit == 0 and A_SPADES in on_trick:
+        return 'guard dump, covered', K_SPADES
+    return None
 
 
 def model_name(path: str) -> str:
